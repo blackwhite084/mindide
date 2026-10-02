@@ -2,8 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { nanoid } from "nanoid";
 import type { AskAnswer, Board, BoardEdge, BoardGroup, BoardNode, ChatEntry, EdgePatch, EditField, GroupPatch, ServerMsg, Task, WidgetData } from "./types.ts";
-import { cleanDigest, cleanState, cleanWidget, codeHash } from "./widget.ts";
+import { cleanDigest, cleanState, cleanWidget, runHash } from "./widget.ts";
 import { scopeOf, scopePath } from "./scope.ts";
+import { widgetCode } from "./skills.ts";
 
 type Listener = (msg: ServerMsg) => void;
 
@@ -588,13 +589,17 @@ export class BoardStore {
   // ---------- 组件状态（持久化，不算内容编辑） ----------
 
   /**
-   * 写组件状态：state 整体替换（组件运行时写入）或浅合并（stateMerge，模型写入，值为 null 删除该键）。
-   * 出错时抛出说明；没有变化则不广播
+   * 写组件状态：state 整体替换（组件运行时写入）或浅合并（stateMerge，模型写入，值为 null 删除该键）；
+   * props 是模板组件已经校验过的完整参数。出错时抛出说明；没有变化则不广播
    */
-  setWidget(id: string, { state, stateMerge, digest }: { state?: unknown; stateMerge?: Record<string, unknown>; digest?: string }) {
+  setWidget(
+    id: string,
+    { state, stateMerge, digest, props }: { state?: unknown; stateMerge?: Record<string, unknown>; digest?: string; props?: Record<string, unknown> },
+  ) {
     const node = this.get(id);
     if (!node || node.kind !== "widget") throw new Error(`节点 ${id} 不是组件`);
     const next: WidgetData = { ...node.widget };
+    if (props) next.props = props;
     if (stateMerge) {
       const merged: Record<string, unknown> = { ...next.state };
       for (const [k, v] of Object.entries(stateMerge)) {
@@ -635,7 +640,7 @@ export class BoardStore {
   widgetResult(id: string) {
     const node = this.get(id);
     const s = this.widgetStatus.get(id);
-    return node && s && s.hash === codeHash(node.md) ? s : undefined;
+    return node && s && s.hash === runHash(widgetCode(node), node.widget) ? s : undefined;
   }
 
   /** 等前端跑完当前这版代码（超时返回 undefined，例如没有打开白板） */
@@ -718,7 +723,7 @@ export class BoardStore {
       for (const n of list) {
         if (lines.length >= maxNodes) return;
         const summary = outlineSummary(n);
-        const tag = n.kind === "widget" ? "[组件] " : n.subboard ? "[子白板] " : "";
+        const tag = n.kind === "widget" ? (n.widget?.ref ? `[组件 ${n.widget.ref}] ` : "[组件] ") : n.subboard ? "[子白板] " : "";
         const inside = n.subboard ? `（入口卡片，里面 ${this.subboardSize(n.id)} 张卡片，见下方「子白板 [${n.id}]」）` : "";
         if (n.subboard) entries.push(n);
         lines.push(`${"  ".repeat(depth)}- [${n.id}] ${tag}${n.title || "(无标题)"}${summary ? ` — ${summary}` : ""}${tagText(n)}${inside}`);

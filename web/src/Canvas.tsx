@@ -19,6 +19,7 @@ import type { BoardEdge, BoardNode } from "../../server/types.ts";
 import { animator } from "./animator.ts";
 import { client, type ClientState } from "./client.ts";
 import { representative, scopeMap, scopeOf, scopePath } from "../../server/scope.ts";
+import { hasBody, isTemplate } from "../../server/widget.ts";
 import { GROUP_HEAD, GROUP_PAD, groupKey, layoutTree, type Size } from "./layout.ts";
 import { GroupNode, type GroupFlowNode } from "./GroupNode.tsx";
 import { WallNode, type WallFlowNode } from "./WallNode.tsx";
@@ -573,7 +574,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
           { label: "让 AI 改这个节点…", hint: "推荐", onClick: () => ui.askAI(id, titleOf(n)) },
           { sep: true },
           { label: "查看详情", hint: "Space", onClick: () => ui.openDetail(id) },
-          ...(n.md.trim() && detail === "summary"
+          ...(hasBody(n) && detail === "summary"
             ? [
                 {
                   label: n.kind === "widget" ? (n.open ? "收起组件" : "运行组件") : n.open ? "收起正文" : "展开正文",
@@ -585,7 +586,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
           ...((layout.childCount.get(id) ?? 0) > 0
             ? [{ label: n.fold ? "展开分支" : "折叠分支", onClick: () => client.patchNode(id, { fold: !n.fold }) }]
             : []),
-          { label: n.kind === "widget" ? "编辑代码" : "手动编辑", onClick: () => ui.requestEdit(id) },
+          { label: isTemplate(n) ? "重命名" : n.kind === "widget" ? "编辑代码" : "手动编辑", onClick: () => ui.requestEdit(id) },
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={[id]} /> }) },
           { label: "添加子节点", hint: "Tab", onClick: () => client.createNode(id) },
           { label: "添加同级节点", hint: "⇧Tab", onClick: () => createSibling(n) },

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardNode } from "../../server/types.ts";
-import { cleanDigest, cleanState, codeHash, STATE_MAX } from "../../server/widget.ts";
+import { cleanDigest, cleanState, runHash, STATE_MAX } from "../../server/widget.ts";
 import { client } from "./client.ts";
 
 /**
@@ -28,6 +28,7 @@ body { padding: 2px; overflow-x: hidden; }
   window.minder = {
     get data() { return data; },
     get state() { return state; },
+    get props() { return (data && data.props) || {}; },
     onData(cb) { cbs.push(cb); if (data) try { cb(data); } catch (e) { report(e); } },
     node: (id) => data && data.nodes.find((n) => n.id === id),
     children: (id) => (data ? data.nodes.filter((n) => n.parentId === (id === undefined ? data.self.id : id)) : []),
@@ -83,6 +84,7 @@ function useBoardData(self: BoardNode) {
   return useMemo(
     () => ({
       self: { id: self.id, title: self.title, summary: self.summary, parentId: self.parentId, tags: self.tags ?? [] },
+      props: self.widget?.props ?? {},
       nodes: [...nodes.values()]
         .filter((n) => !n.draft)
         .map(({ id, title, summary, md, parentId, kind, tags }) => ({
@@ -96,8 +98,32 @@ function useBoardData(self: BoardNode) {
         })),
       edges: [...edges.values()].map(({ source, target, dir, label, reverseLabel }) => ({ source, target, dir, label, reverseLabel })),
     }),
-    [nodes, edges, self.id, self.title, self.summary, self.parentId, self.tags],
+    [nodes, edges, self.id, self.title, self.summary, self.parentId, self.tags, self.widget?.props],
   );
+}
+
+const templates = new Map<string, Promise<string | null>>();
+
+/** 模板组件的代码：undefined 表示还在加载，null 表示找不到。点「重新运行」时重新取，改了模板不用刷新页面 */
+function useTemplateCode(tplRef: string | undefined, runKey: number) {
+  const [got, setGot] = useState<{ ref: string; code: string | null }>();
+  useEffect(() => {
+    if (!tplRef) return;
+    let live = true;
+    if (runKey || !templates.has(tplRef)) {
+      templates.set(
+        tplRef,
+        fetch(`/api/widgets/${tplRef}`)
+          .then((r) => (r.ok ? r.text() : null))
+          .catch(() => null),
+      );
+    }
+    templates.get(tplRef)!.then((code) => live && setGot({ ref: tplRef, code }));
+    return () => {
+      live = false;
+    };
+  }, [tplRef, runKey]);
+  return tplRef && got?.ref === tplRef ? got.code : undefined;
 }
 
 const STATE_DEBOUNCE = 300;
@@ -188,9 +214,11 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
   const [height, setHeight] = useState(120);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
-  const code = node.md;
-  const hash = useMemo(() => codeHash(code), [code]);
-  const doc = useMemo(() => buildDoc(code), [code]);
+  const tplRef = node.widget?.ref;
+  const tplCode = useTemplateCode(tplRef, runKey);
+  const code = tplRef ? tplCode : node.md;
+  const hash = useMemo(() => runHash(code ?? "", node.widget), [code, tplRef, node.widget?.props]);
+  const doc = useMemo(() => (code ? buildDoc(code) : ""), [code]);
   const data = useBoardData(node);
   const dataRef = useRef(data);
   dataRef.current = data;
@@ -211,6 +239,9 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
   const sendData = (extra?: { state: Record<string, unknown> }) =>
     ref.current?.contentWindow?.postMessage({ __minder: 1, type: "data", data: dataRef.current, ...extra }, "*");
 
+  const missing = tplRef !== undefined && code === null;
+  const loading = code === undefined;
+
   // 每次（重新）运行：清空状态，收集 ready 之后一小段时间内的报错，再上报给服务端
   useEffect(() => {
     setError(null);
@@ -222,6 +253,13 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
       reported = true;
       client.send({ type: "widget:status", id: node.id, hash, error: err });
     };
+    if (loading) return;
+    if (missing) {
+      err = `找不到组件模板 ${tplRef}`;
+      setError(err);
+      report();
+      return;
+    }
     const onMessage = (e: MessageEvent) => {
       if (e.source !== ref.current?.contentWindow || !e.data?.__minder) return;
       const m = e.data;
@@ -249,7 +287,7 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
     };
-  }, [node.id, hash, runKey]);
+  }, [node.id, hash, runKey, loading, missing]);
 
   // 白板变化时推给组件（节流，AI 流式写节点时不至于每个 token 都推）
   useEffect(() => {
@@ -268,32 +306,41 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
 
   return (
     <div className={`widget ${active ? "active nodrag nowheel" : ""}`}>
-      <iframe
-        key={frameKey}
-        ref={ref}
-        onLoad={onLoad}
-        title={node.title || "组件"}
-        sandbox="allow-scripts"
-        srcDoc={doc}
-        style={{ height }}
-      />
+      {doc ? (
+        <iframe
+          key={frameKey}
+          ref={ref}
+          onLoad={onLoad}
+          title={node.title || "组件"}
+          sandbox="allow-scripts"
+          srcDoc={doc}
+          style={{ height }}
+        />
+      ) : (
+        loading && <div className="muted widget-loading">加载组件…</div>
+      )}
       {/* 没选中时盖一层，让拖动、缩放白板不被 iframe 吃掉；选中后才能和组件交互 */}
       {!active && <div className="widget-shield" title="选中后可交互" />}
       {error && (
         <div className="widget-error nodrag">
-          <span className="msg">运行出错：{error.split("\n")[0]}</span>
-          <button
-            onClick={() =>
-              client.send({
-                type: "chat",
-                text: `组件「${node.title}」运行报错，请修复：\n${error}`,
-                mode: "queue",
-                contextNodeIds: [node.id],
-              })
-            }
-          >
-            让 AI 修复
-          </button>
+          <span className="msg">
+            {tplRef ? `模板 ${tplRef} ` : ""}运行出错：{error.split("\n")[0]}
+          </span>
+          {/* 模板的代码不归 AI 改 */}
+          {!tplRef && (
+            <button
+              onClick={() =>
+                client.send({
+                  type: "chat",
+                  text: `组件「${node.title}」运行报错，请修复：\n${error}`,
+                  mode: "queue",
+                  contextNodeIds: [node.id],
+                })
+              }
+            >
+              让 AI 修复
+            </button>
+          )}
         </div>
       )}
     </div>

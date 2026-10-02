@@ -8,6 +8,7 @@ import { client, summaryOf } from "./client.ts";
 import { fullText } from "./compare.ts";
 import { ui } from "./ui.ts";
 import { WidgetFrame } from "./WidgetFrame.tsx";
+import { hasBody, isTemplate } from "../../server/widget.ts";
 import { tagColor } from "./Tags.tsx";
 
 export type MdFlowNode = Node<
@@ -145,7 +146,8 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
       startEditRef.current("title");
     }
     return ui.onEditRequest((id) => {
-      if (id === node.id) startEditRef.current("md");
+      // 模板组件没有代码可编辑，只改标题
+      if (id === node.id) startEditRef.current(isTemplate(node) ? "title" : "md");
     });
   }, [node.id]);
 
@@ -153,7 +155,7 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
   const toggleOpen = () => {
     if (editing || node.draft) return;
     if (node.subboard) return client.setView(node.id);
-    if (detail === "summary" && node.md.trim()) client.patchNode(node.id, { open: !node.open });
+    if (detail === "summary" && hasBody(node)) client.patchNode(node.id, { open: !node.open });
   };
 
   useLayoutEffect(() => {
@@ -169,11 +171,12 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
     if (draftTitle !== node.title) patch.title = draftTitle;
     if (draftMd !== node.md) patch.md = draftMd;
     if (Object.keys(patch).length) client.send({ type: "node:update", id: node.id, patch });
-    else if (!node.title && !node.md) client.send({ type: "node:delete", id: node.id });
+    // 清空了标题和正文的新节点直接删掉（模板组件正文本来就是空的）
+    else if (!node.title && !node.md && !isTemplate(node)) client.send({ type: "node:delete", id: node.id });
   };
 
   const summary = waitingSum ?? summaryOf(node);
-  const hasMore = !!node.md.trim() && (widget || node.md.trim() !== summaryOf(node));
+  const hasMore = hasBody(node) && (widget || node.md.trim() !== summaryOf(node));
   const summaryView = sumFrame ? (
     <div className="summary">
       <DiffText segs={sumFrame.segs} frame={sumFrame} />
@@ -182,7 +185,7 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
 
   // 正文区：展开时显示全文（动画直接在正文里播放）；折叠时显示摘要，动画在浮层里播放，不影响整体排版
   let body: React.ReactNode = null;
-  if (editing) {
+  if (editing && !isTemplate(node)) {
     body = (
       <textarea
         ref={taRef}
@@ -192,7 +195,7 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
         onChange={(e) => setDraftMd(e.target.value)}
       />
     );
-  } else if (widget && open && !mdFrame && node.md.trim()) {
+  } else if (widget && open && !mdFrame && hasBody(node)) {
     body = (
       <>
         {summaryView ?? (node.summary && <div className="summary">{node.summary}</div>)}

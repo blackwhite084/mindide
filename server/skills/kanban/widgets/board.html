@@ -1,0 +1,92 @@
+<style>
+  .board { display: grid; gap: 8px; align-items: start; }
+  .col { min-width: 0; background: rgba(255, 255, 255, 0.03); border: 1px solid #2c323b; border-radius: 8px; }
+  .col-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; user-select: none; }
+  .col-head .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+  .col-head .name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .col-head .count { color: #8b939e; font-size: 12px; }
+  .col-head .fold { color: #8b939e; font-size: 10px; width: 10px; }
+  .cards { display: flex; flex-direction: column; gap: 6px; padding: 0 6px 6px; }
+  .card { background: #20252c; border: 1px solid #333a44; border-radius: 6px; padding: 6px 8px; }
+  .card .title { font-size: 12.5px; line-height: 1.4; word-break: break-word; }
+  .card .summary { color: #8b939e; font-size: 11.5px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .card .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .card .tag { font-size: 10.5px; color: #7dcfff; background: rgba(125, 207, 255, 0.1); border-radius: 4px; padding: 0 4px; }
+  .empty { color: #5c6470; font-size: 11.5px; padding: 2px 4px 4px; }
+  .hint { color: #8b939e; font-size: 12px; padding: 4px 2px; }
+</style>
+<div id="root"></div>
+<script>
+  const COLORS = ["#8b939e", "#e0af68", "#9ece6a", "#7aa2f7", "#bb9af7", "#f7768e"];
+  const root = document.getElementById("root");
+  let lastDigest = null;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function render(data) {
+    const columns = minder.props.columns || [];
+    const collapsed = (data.state && data.state.collapsed) || {};
+    const colTags = new Set(columns.map((c) => c.tag));
+    const buckets = columns.map(() => []);
+    for (const n of minder.children()) {
+      const i = columns.findIndex((c) => n.tags.includes(c.tag));
+      buckets[i < 0 ? 0 : i].push(n);
+    }
+
+    root.textContent = "";
+    if (!columns.length) {
+      root.appendChild(el("div", "hint", "没有配置分列"));
+      return;
+    }
+    const board = el("div", "board");
+    board.style.gridTemplateColumns = `repeat(${columns.length}, minmax(0, 1fr))`;
+    columns.forEach((c, i) => {
+      const col = el("div", "col");
+      const head = el("div", "col-head");
+      const folded = !!collapsed[c.tag];
+      head.appendChild(el("span", "fold", folded ? "▸" : "▾"));
+      const dot = el("span", "dot");
+      dot.style.background = COLORS[i % COLORS.length];
+      head.appendChild(dot);
+      head.appendChild(el("span", "name", c.label));
+      head.appendChild(el("span", "count", String(buckets[i].length)));
+      head.onclick = () => {
+        minder.setState({ collapsed: Object.assign({}, collapsed, { [c.tag]: !folded }) });
+        render(minder.data);
+      };
+      col.appendChild(head);
+      if (!folded) {
+        const cards = el("div", "cards");
+        if (!buckets[i].length) cards.appendChild(el("div", "empty", "（空）"));
+        for (const n of buckets[i]) {
+          const card = el("div", "card");
+          card.appendChild(el("div", "title", n.title || "（无标题）"));
+          if (n.summary) card.appendChild(el("div", "summary", n.summary));
+          const extra = n.tags.filter((t) => !colTags.has(t));
+          if (extra.length) {
+            const tags = el("div", "tags");
+            for (const t of extra) tags.appendChild(el("span", "tag", "#" + t));
+            card.appendChild(tags);
+          }
+          cards.appendChild(card);
+        }
+        col.appendChild(cards);
+      }
+      board.appendChild(col);
+    });
+    root.appendChild(board);
+
+    const digest = columns.map((c, i) => `${c.label} ${buckets[i].length}`).join(" · ");
+    if (digest !== lastDigest) {
+      lastDigest = digest;
+      minder.setDigest(digest);
+    }
+  }
+
+  minder.onData(render);
+</script>

@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { WEB_DIST } from "./paths.ts";
 import { isSupported } from "./sources.ts";
 import { listModels } from "./agents.ts";
-import { listSkills } from "./skills.ts";
+import { findTemplate, listSkills } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
 import type { ClientMsg, ServerMsg } from "./types.ts";
@@ -87,6 +87,13 @@ app.get<{ Querystring: { path?: string } }>("/api/fs/dirs", async (req, reply) =
   } catch (err: any) {
     return reply.code(400).send({ error: `无法读取目录：${abs}` });
   }
+});
+
+/** 组件模板的代码（前端运行模板组件时取） */
+app.get<{ Params: { skill: string; name: string } }>("/api/widgets/:skill/:name", async (req, reply) => {
+  const t = findTemplate(`${req.params.skill}/${req.params.name}`);
+  if (!t) return reply.code(404).send("");
+  return reply.type("text/plain; charset=utf-8").header("cache-control", "no-store").send(t.code);
 });
 
 if (existsSync(WEB_DIST)) await app.register(fastifyStatic, { root: WEB_DIST });

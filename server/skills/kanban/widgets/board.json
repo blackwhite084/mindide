@@ -1,0 +1,30 @@
+{
+  "title": "任务看板",
+  "description": "把本组件的子节点按状态标签分列显示成看板卡片，各列数量会写进状态描述。没有列标签的任务归入第一列",
+  "props": {
+    "type": "object",
+    "properties": {
+      "columns": {
+        "description": "分列：每列对应一个标签",
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "tag": { "type": "string", "description": "这一列对应的标签，不带 #" },
+            "label": { "type": "string", "description": "列标题" }
+          },
+          "required": ["tag", "label"],
+          "additionalProperties": false
+        },
+        "default": [
+          { "tag": "todo", "label": "待办" },
+          { "tag": "doing", "label": "进行中" },
+          { "tag": "done", "label": "完成" }
+        ]
+      }
+    },
+    "additionalProperties": false
+  }
+}

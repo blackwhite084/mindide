@@ -8,6 +8,9 @@ export function codeHash(code: string) {
   return (h >>> 0).toString(36);
 }
 
+/** 一次运行的指纹：模板组件的参数变了也算新的一版（会重新运行） */
+export const runHash = (code: string, w?: WidgetData) => codeHash(w?.ref ? `${code}\0${JSON.stringify(w.props ?? {})}` : code);
+
 /** 状态序列化后的上限，超过就拒绝写入 */
 export const STATE_MAX = 64_000;
 export const DIGEST_MAX = 200;
@@ -27,13 +30,25 @@ export function cleanState(state: unknown): { state: Record<string, unknown> } |
   return { state: JSON.parse(json) };
 }
 
+/** 模板引用：技能名/模板名 */
+export const REF_RE = /^[\w-]+\/[\w-]+$/;
+
+/** 模板组件：代码在模板里，节点只记 ref 和 props */
+export const isTemplate = (n: { kind: string; widget?: WidgetData }) => n.kind === "widget" && !!n.widget?.ref;
+
+/** 有可以展开的内容：正文，或者模板组件 */
+export const hasBody = (n: { kind: string; md: string; widget?: WidgetData }) => !!n.md.trim() || isTemplate(n);
+
 export const cleanDigest = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, DIGEST_MAX);
 
-/** 导入文件里的组件状态：不合法的部分丢掉 */
+/** 导入文件里的组件数据：不合法的部分丢掉 */
 export function cleanWidget(w: unknown): WidgetData | undefined {
   if (!w || typeof w !== "object") return;
-  const { state, digest } = w as Record<string, unknown>;
+  const { ref, props, state, digest } = w as Record<string, unknown>;
   const out: WidgetData = {};
+  if (typeof ref === "string" && REF_RE.test(ref)) out.ref = ref;
+  const p = out.ref && props !== undefined ? cleanState(props) : undefined;
+  if (p && "state" in p) out.props = p.state;
   const r = state === undefined ? undefined : cleanState(state);
   if (r && "state" in r && Object.keys(r.state).length) out.state = r.state;
   if (typeof digest === "string" && cleanDigest(digest)) out.digest = cleanDigest(digest);
@@ -43,6 +58,7 @@ export function cleanWidget(w: unknown): WidgetData | undefined {
 /** 给模型看的组件状态（canvas_read / 选中节点） */
 export function widgetStateText(w: WidgetData | undefined) {
   const parts: string[] = [];
+  if (w?.ref) parts.push(`<props>${JSON.stringify(w.props ?? {})}</props>`);
   if (w?.digest) parts.push(`<digest>${w.digest}</digest>`);
   if (w?.state && Object.keys(w.state).length) {
     const json = JSON.stringify(w.state);

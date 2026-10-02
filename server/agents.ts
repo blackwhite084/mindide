@@ -137,6 +137,9 @@ function activityOf(store: BoardStore, id: string, tool: string, args: any): Act
     case "canvas_create_widget":
       label = args?.title ? `新建组件「${args.title}」` : "新建组件…";
       break;
+    case "canvas_insert_widget":
+      label = args?.template ? `插入组件 ${args.template}` : "插入组件…";
+      break;
     case "canvas_edit_node":
       label = `修改 ${name(args?.id)}`;
       nodeId = args?.id;
@@ -355,7 +358,9 @@ export class MainAgent {
             .map((n) => {
               if (n.kind !== "widget") return `<node id="${n.id}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</node>`;
               const state = widgetStateText(n.widget);
-              return `<widget id="${n.id}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</widget>${state ? `\n${state}` : ""}`;
+              const body = n.widget?.ref ? "" : `\n${n.md}\n`;
+              const ref = n.widget?.ref ? ` ref="${n.widget.ref}"` : "";
+              return `<widget id="${n.id}"${ref} title="${n.title}" summary="${n.summary}"${tagAttr(n)}>${body}</widget>${state ? `\n${state}` : ""}`;
             })
             .join("\n"),
       );

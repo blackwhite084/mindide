@@ -136,6 +136,7 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 .mdnode-head .kind.widget { color: #7dcfff; background: rgba(125, 207, 255, 0.12); }
 .widget { position: relative; margin-top: 6px; }
 .widget iframe { display: block; width: 100%; border: none; background: transparent; }
+.widget-loading { padding: 8px 2px; font-size: 12px; }
 .widget-shield { position: absolute; inset: 0; cursor: grab; }
 .widget.active { outline: 1px dashed rgba(125, 207, 255, 0.35); outline-offset: 2px; border-radius: 4px; }
 .widget-error {

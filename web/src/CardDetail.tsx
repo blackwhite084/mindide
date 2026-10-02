@@ -4,6 +4,7 @@ import { summaryOf, type ClientState } from "./client.ts";
 import { Markdown } from "./MdNode.tsx";
 import { ui } from "./ui.ts";
 import { WidgetFrame } from "./WidgetFrame.tsx";
+import { hasBody, isTemplate } from "../../server/widget.ts";
 
 const titleOf = (n: BoardNode) => n.title || summaryOf(n).slice(0, 16) || "未命名";
 
@@ -114,7 +115,7 @@ export function CardDetail({ state }: { state: ClientState }) {
                 ui.requestEdit(node.id);
               }}
             >
-              {widget ? "编辑代码" : "编辑"}
+              {isTemplate(node) ? "重命名" : widget ? "编辑代码" : "编辑"}
             </button>
             <button className="ghost" title="关闭 Esc" onClick={close}>
               ✕
@@ -123,7 +124,7 @@ export function CardDetail({ state }: { state: ClientState }) {
           {node.summary && node.summary.trim() !== node.md.trim() && <div className="detail-summary">{node.summary}</div>}
         </div>
         <div ref={bodyRef} className="detail-body">
-          {widget && node.md.trim() ? (
+          {widget && hasBody(node) ? (
             <WidgetFrame node={node} active runKey={runKey} />
           ) : node.md.trim() ? (
             <Markdown md={node.md} />

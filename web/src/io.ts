@@ -31,6 +31,7 @@ export function toMarkdown(nodes: BoardNode[], edges: BoardEdge[]): string {
       if (n.tags?.length) out.push(n.tags.map((t) => `\`#${t}\``).join(" "), "");
       // 正文里的标题降级，避免打乱导出的层级
       if (n.kind === "widget") {
+        if (n.widget?.ref) out.push(`*组件：${n.widget.ref}*`, "");
         if (n.md.trim()) out.push("```html", n.md.trim(), "```", "");
         walk(n.id, depth + 1);
         continue;

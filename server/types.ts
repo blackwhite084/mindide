@@ -91,8 +91,12 @@ export interface BoardNode {
   updatedAt: number;
 }
 
-/** 组件自己持久化的状态：主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
+/** 组件节点的附加数据。state / digest 主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
 export interface WidgetData {
+  /** 模板组件：技能名/模板名（如 kanban/board），代码取自模板，节点的 md 为空；没有则是自己写代码的组件 */
+  ref?: string;
+  /** 模板组件的参数（已按模板的 schema 校验并补上默认值） */
+  props?: Record<string, unknown>;
   /** 任意 JSON 对象，组件用 minder.setState 写入 */
   state?: Record<string, unknown>;
   /** 组件对当前状态的一句话描述，给模型看（canvas_list 里只显示它，不显示 state） */
