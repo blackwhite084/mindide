@@ -303,17 +303,27 @@ class Client {
     this.set({ tagFilter: tag });
   }
 
-  /** 模板组件修改自己的子树；服务端检查权限，失败时 reject */
-  widgetWrite(id: string, write: WidgetWrite): Promise<string | undefined> {
+  /** 发一个组件请求，等服务端的 widget:reply */
+  private widgetRequest(msg: (req: string) => ClientMsg): Promise<string | undefined> {
     const req = `${Date.now().toString(36)}-${++this.widgetSeq}`;
     return new Promise((resolve, reject) => {
       this.widgetCalls.set(req, { resolve, reject });
-      this.send({ type: "widget:write", id, req, write });
+      this.send(msg(req));
       setTimeout(() => {
         if (!this.widgetCalls.delete(req)) return;
         reject(new Error("服务端没有响应"));
       }, 10_000);
     });
+  }
+
+  /** 模板组件修改自己的子树；服务端检查权限，失败时 reject */
+  widgetWrite(id: string, write: WidgetWrite) {
+    return this.widgetRequest((req) => ({ type: "widget:write", id, req, write }));
+  }
+
+  /** 手动插入模板组件：挂在 parentId 下，或作为新主题放在 pos；返回新节点 id，参数不合法时 reject */
+  widgetInsert(template: string, props: Record<string, unknown>, parentId: string | null, pos?: { x: number; y: number }) {
+    return this.widgetRequest((req) => ({ type: "widget:insert", req, template, props, parentId, scope: this.state.view, ...(pos ?? {}) }));
   }
 
   patchNode(id: string, patch: NodePatch) {

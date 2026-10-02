@@ -9,10 +9,10 @@ import { dirname, resolve } from "node:path";
 import { WEB_DIST } from "./paths.ts";
 import { isSupported } from "./sources.ts";
 import { listModels } from "./agents.ts";
-import { findTemplate, listSkills } from "./skills.ts";
+import { allTemplates, findTemplate, listSkills } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
-import type { ClientMsg, ServerMsg } from "./types.ts";
+import type { ClientMsg, ServerMsg, WidgetTemplateInfo } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
 const PORT = Number(process.env.PORT ?? 5174);
@@ -89,6 +89,11 @@ app.get<{ Querystring: { path?: string } }>("/api/fs/dirs", async (req, reply) =
   }
 });
 
+/** 所有组件模板（前端插入表单用，不含代码） */
+app.get("/api/widgets", async () =>
+  allTemplates().map(({ ref, title, description, props, permissions }): WidgetTemplateInfo => ({ ref, title, description, props, permissions })),
+);
+
 /** 组件模板的代码（前端运行模板组件时取） */
 app.get<{ Params: { skill: string; name: string } }>("/api/widgets/:skill/:name", async (req, reply) => {
   const t = findTemplate(`${req.params.skill}/${req.params.name}`);
@@ -140,16 +145,21 @@ app.get("/ws", { websocket: true }, async (socket) => {
   });
 });
 
+/** 组件相关请求：结果或错误只回给发起的连接 */
+function reply(send: Send, req: string, fn: () => string | undefined) {
+  try {
+    send({ type: "widget:reply", req, ok: true, result: fn() });
+  } catch (err: any) {
+    send({ type: "widget:reply", req, ok: false, error: err?.message ?? String(err) });
+  }
+}
+
 async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Promise<void>, send: Send) {
   switch (msg.type) {
-    case "widget:write": {
-      try {
-        send({ type: "widget:reply", req: msg.req, ok: true, result: ws.widgetWrite(msg.id, msg.write) });
-      } catch (err: any) {
-        send({ type: "widget:reply", req: msg.req, ok: false, error: err?.message ?? String(err) });
-      }
-      return;
-    }
+    case "widget:insert":
+      return reply(send, msg.req, () => ws.widgetInsert(msg));
+    case "widget:write":
+      return reply(send, msg.req, () => ws.widgetWrite(msg.id, msg.write));
     case "version:get": {
       const v = ws.versions.get(msg.id);
       if (v) send({ type: "version:board", id: v.id, board: v.board });

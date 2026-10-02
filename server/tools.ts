@@ -1,9 +1,9 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { firstLine, type BoardStore } from "./store.ts";
-import { isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
-import { allTemplates, findSkill, findTemplate, listSkills, skillBlock } from "./skills.ts";
-import { resolveProps, templateBrief } from "./widgetTemplates.ts";
+import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
+import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
+import { resolveProps } from "./widgetTemplates.ts";
 
 export interface ToolContext {
   store: BoardStore;
@@ -227,13 +227,7 @@ export function createCanvasTools(ctx: ToolContext) {
       summary: Type.Optional(Type.String({ description: "一句话说明，≤ 40 字" })),
     }),
     execute: async (_id, { parentId, template, props, title, summary }) => {
-      const t = findTemplate(template);
-      if (!t) {
-        const all = allTemplates();
-        throw new Error(`没有组件模板 ${template}。可用：\n${all.map(templateBrief).join("\n") || "（无）"}`);
-      }
-      const r = resolveProps(t, props);
-      if ("error" in r) throw new Error(r.error);
+      const { template: t, props: resolved } = resolveTemplate(template, props);
       const parent = parentOf(ctx, parentId);
       const node = ctx.store.createNode(
         {
@@ -241,7 +235,7 @@ export function createCanvasTools(ctx: ToolContext) {
           title: title ?? t.title,
           summary: summary ?? "",
           md: "",
-          widget: { ref: t.ref, props: r.props },
+          widget: { ref: t.ref, props: resolved },
           parentId: parent,
           open: true,
           ...topicPlace(ctx, parent),
@@ -257,7 +251,8 @@ export function createCanvasTools(ctx: ToolContext) {
     label: "修改节点",
     description:
       "修改已有节点。正文优先用 edits 做局部替换（old 必须在原文中唯一出现），让用户看清改了哪里；只有大改时才传 md 整体重写。" +
-      "自己写的组件节点的 md 就是它的 HTML 代码，同样用 edits / md 修改；模板组件（带 ref）没有代码可改，用 props 调整参数。",
+      "自己写的组件节点的 md 就是它的 HTML 代码，同样用 edits / md 修改；模板组件（带 ref）没有代码可改，用 props 调整参数，" +
+      "参数做不到而用户确实要改它的样子或行为时，先用 eject 转为自定义组件。",
     parameters: Type.Object({
       id: Type.String(),
       edits: Type.Optional(
@@ -276,7 +271,14 @@ export function createCanvasTools(ctx: ToolContext) {
       ordered: Type.Optional(Type.Boolean({ description: ORDERED_DESC })),
       props: Type.Optional(
         Type.Record(Type.String(), Type.Unknown(), {
-          description: "只对模板组件：浅合并进组件参数（值为 null 恢复默认），按模板的 props schema 传",
+          description: "只对带 props 的组件：浅合并进组件参数（值为 null 删除，模板组件恢复默认），模板组件按模板的 props schema 传",
+        }),
+      ),
+      eject: Type.Optional(
+        Type.Boolean({
+          description:
+            "只对模板组件：转为自定义组件，模板代码复制进来，之后可以用 edits / md 修改（先 canvas_read 看代码）；" +
+            "代价是不再随模板更新，也失去模板的写权限（例如看板不能再拖动改状态）。只在 props 做不到用户要的改动时使用",
         }),
       ),
       state: Type.Optional(
@@ -286,28 +288,30 @@ export function createCanvasTools(ctx: ToolContext) {
         }),
       ),
     }),
-    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state }) => {
+    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state, eject }) => {
       const node = must(ctx, id);
       if (state && node.kind !== "widget") throw new Error(`节点 ${node.id} 不是组件，没有 state`);
       const template = isTemplate(node);
-      if (props && !template) throw new Error(`节点 ${node.id} 不是模板组件，没有 props`);
-      if (template && (md !== undefined || edits?.length)) {
-        throw new Error(`节点 ${node.id} 是模板组件（${node.widget!.ref}），代码不能修改；用 props 调整参数`);
+      if (eject && !template) throw new Error(`节点 ${node.id} 不是模板组件，不需要 eject`);
+      if (eject && (md !== undefined || edits?.length)) throw new Error("eject 之后先用 canvas_read 看代码，再另外调用修改");
+      if (template && !eject && (md !== undefined || edits?.length)) {
+        throw new Error(`节点 ${node.id} 是模板组件（${node.widget!.ref}），代码不能修改；用 props 调整参数，确实需要改代码时先 eject`);
       }
+      if (props && !template && !node.widget?.props) throw new Error(`节点 ${node.id} 没有 props`);
       // 先校验完所有输入再动手，免得改了一半报错
       let nextProps: Record<string, unknown> | undefined;
       if (props) {
-        const t = findTemplate(node.widget!.ref!);
-        if (!t) throw new Error(`找不到组件模板 ${node.widget!.ref}`);
         const merged: Record<string, unknown> = { ...node.widget!.props };
         for (const [k, v] of Object.entries(props)) {
           if (v === null) delete merged[k];
           else merged[k] = v;
         }
-        const r = resolveProps(t, merged);
-        if ("error" in r) throw new Error(r.error);
-        nextProps = r.props;
+        // 模板组件按模板的 schema 校验并补默认值；自定义组件只检查能不能存
+        const r = template ? resolveProps(resolveTemplate(node.widget!.ref!).template, merged) : cleanState(merged);
+        if ("error" in r) throw new Error(r.error.replace("state", "props"));
+        nextProps = "props" in r ? r.props : r.state;
       }
+      if (eject) ctx.store.ejectWidget(node.id);
       if (nextProps) ctx.store.setWidget(node.id, { props: nextProps });
       if (state) ctx.store.setWidget(node.id, { stateMerge: state });
       if (ordered !== undefined && ordered !== !!node.ordered) ctx.store.updateNode(node.id, { ordered });
@@ -323,6 +327,7 @@ export function createCanvasTools(ctx: ToolContext) {
       if (title !== undefined && title !== node.title) ctx.store.updateNode(node.id, { title });
       if (summary !== undefined) ctx.store.editNode(node.id, summary, ctx.by, "summary");
       if (next === node.md) {
+        if (eject) return result(`已把组件 ${node.id} 转为自定义组件，用 canvas_read 查看代码后再修改`, node.id);
         if (nextProps) return result(`已修改组件 ${node.id} 的参数，${await widgetReport(ctx, node.id)}`, node.id);
         return result(state ? `已修改组件 ${node.id} 的状态` : `已修改节点 ${node.id}`, node.id);
       }

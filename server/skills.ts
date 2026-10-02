@@ -3,7 +3,7 @@ import { dirname, resolve } from "node:path";
 import { loadSkillsFromDir, stripFrontmatter } from "@earendil-works/pi-coding-agent";
 import { DATA_DIR, ROOT } from "./paths.ts";
 import type { BoardNode, SkillInfo } from "./types.ts";
-import { readTemplates, templateBrief, type WidgetTemplate } from "./widgetTemplates.ts";
+import { readTemplates, resolveProps, templateBrief, type WidgetTemplate } from "./widgetTemplates.ts";
 
 /** 内置技能；用户自己的技能放在 <数据目录>/skills，同名时覆盖内置 */
 const DIRS = [resolve(ROOT, "server/skills"), resolve(DATA_DIR, "skills")];
@@ -48,6 +48,15 @@ export function findTemplate(ref: string): WidgetTemplate | undefined {
   const [skill, name] = ref.split("/");
   const s = findSkill(skill);
   return s && skillTemplates(s).find((t) => t.ref === `${skill}/${name}`);
+}
+
+/** 找到模板并校验参数；不合法时抛出说明（模板不存在时附上可用的模板，方便模型改正） */
+export function resolveTemplate(ref: string, props?: Record<string, unknown>) {
+  const t = findTemplate(ref);
+  if (!t) throw new Error(`没有组件模板 ${ref}。可用：\n${allTemplates().map(templateBrief).join("\n") || "（无）"}`);
+  const r = resolveProps(t, props);
+  if ("error" in r) throw new Error(r.error);
+  return { template: t, props: r.props };
 }
 
 /** 组件节点实际运行的代码：模板组件取模板（找不到为空），否则是节点自己的 md */

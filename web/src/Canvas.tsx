@@ -29,6 +29,7 @@ import { RelationEdge } from "./RelationEdge.tsx";
 import { RelationForm } from "./RelationForm.tsx";
 import { ui, type MenuItem } from "./ui.ts";
 import { TagBar, TagForm } from "./Tags.tsx";
+import { WidgetInsertForm } from "./WidgetInsertForm.tsx";
 
 const nodeTypes = { md: MdNode, group: GroupNode, wall: WallNode };
 type FlowNode = MdFlowNode | GroupFlowNode | WallFlowNode;
@@ -587,8 +588,16 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
             ? [{ label: n.fold ? "展开分支" : "折叠分支", onClick: () => client.patchNode(id, { fold: !n.fold }) }]
             : []),
           { label: isTemplate(n) ? "重命名" : n.kind === "widget" ? "编辑代码" : "手动编辑", onClick: () => ui.requestEdit(id) },
+          ...(isTemplate(n)
+            ? [{ label: "转为自定义组件", hint: "可改代码，失去模板权限", onClick: () => client.send({ type: "widget:eject", id }) }]
+            : []),
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={[id]} /> }) },
           { label: "添加子节点", hint: "Tab", onClick: () => client.createNode(id) },
+          {
+            label: "插入组件…",
+            hint: "作为子节点",
+            onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <WidgetInsertForm parentId={id} /> }),
+          },
           { label: "添加同级节点", hint: "⇧Tab", onClick: () => createSibling(n) },
           ...((layout.childCount.get(id) ?? 0) > 1 || n.ordered
             ? [
@@ -694,6 +703,11 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
       y: e.clientY,
       items: [
         { label: "在这里新建主题", onClick: () => client.createNode(null, { x: Math.round(p.x), y: Math.round(p.y) }) },
+        {
+          label: "在这里插入组件…",
+          onClick: () =>
+            ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <WidgetInsertForm parentId={null} pos={{ x: Math.round(p.x), y: Math.round(p.y) }} /> }),
+        },
         {
           label: "在这里新建分组",
           // 分组原点在内容区左上角：让框的左上角落在点击的位置

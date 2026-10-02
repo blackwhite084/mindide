@@ -102,11 +102,20 @@ export type WidgetWrite =
   | { op: "create"; parentId?: string; title: string; summary?: string; md?: string; tags?: string[] }
   | { op: "delete"; target: string };
 
+/** 给前端插入表单用的模板信息（不含代码） */
+export interface WidgetTemplateInfo {
+  ref: string;
+  title: string;
+  description: string;
+  props?: Record<string, unknown>;
+  permissions: WidgetPermission[];
+}
+
 /** 组件节点的附加数据。state / digest 主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
 export interface WidgetData {
   /** 模板组件：技能名/模板名（如 kanban/board），代码取自模板，节点的 md 为空；没有则是自己写代码的组件 */
   ref?: string;
-  /** 模板组件的参数（已按模板的 schema 校验并补上默认值） */
+  /** 模板组件的参数（已按模板的 schema 校验并补上默认值）；转为自定义组件后保留，代码里仍然可以读 */
   props?: Record<string, unknown>;
   /** 任意 JSON 对象，组件用 minder.setState 写入 */
   state?: Record<string, unknown>;
@@ -361,6 +370,19 @@ export type ClientMsg =
   | { type: "recentDirs:forget"; path: string }
   /** 组件节点在前端运行后的结果（hash 对应运行的那版代码） */
   | { type: "widget:status"; id: string; hash: string; error: string | null }
+  /** 用户手动插入模板组件；结果（新节点 id）只回给发起的连接（widget:reply） */
+  | {
+      type: "widget:insert";
+      req: string;
+      template: string;
+      props?: Record<string, unknown>;
+      parentId: string | null;
+      x?: number;
+      y?: number;
+      scope?: string | null;
+    }
+  /** 模板组件转为自定义组件：代码复制进 md，之后可以修改，但不再有模板的权限 */
+  | { type: "widget:eject"; id: string }
   /** 模板组件修改自己的子树；结果只回给发起的连接（widget:reply） */
   | { type: "widget:write"; id: string; req: string; write: WidgetWrite }
   /** 组件运行时写入的状态 / 描述（只传变了的那项） */

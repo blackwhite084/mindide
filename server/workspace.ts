@@ -6,6 +6,7 @@ import { BoardHistory } from "./history.ts";
 import { BoardStore } from "./store.ts";
 import type { ClientMsg, ServerMsg, WidgetWrite } from "./types.ts";
 import { applyWidgetWrite } from "./widgetWrite.ts";
+import { resolveTemplate } from "./skills.ts";
 import { LEGACY_CONVERSATION, VersionTree } from "./versions.ts";
 
 const MANUAL = new Set([
@@ -19,6 +20,7 @@ const MANUAL = new Set([
   "edge:reverse",
   "edge:delete",
   "node:restore",
+  "widget:eject",
   "group:create",
   "group:update",
   "group:delete",
@@ -162,6 +164,26 @@ export class Workspace {
     }, 2500);
   }
 
+  /** 用户手动插入模板组件，返回新节点 id；参数不合法时抛出说明 */
+  widgetInsert(msg: Extract<ClientMsg, { type: "widget:insert" }>) {
+    const { template, props } = resolveTemplate(msg.template, msg.props);
+    const pos = msg.x !== undefined && msg.y !== undefined ? { x: msg.x, y: msg.y, pinned: true } : {};
+    const node = this.store.createNode(
+      {
+        kind: "widget",
+        title: template.title,
+        md: "",
+        widget: { ref: template.ref, props },
+        parentId: msg.parentId,
+        open: true,
+        ...(msg.parentId ? {} : { scope: msg.scope ?? undefined, ...pos }),
+      },
+      true,
+    );
+    this.manualEdit();
+    return node.id;
+  }
+
   /** 模板组件修改自己的子树：和手动编辑一样记录版本、可以撤销 */
   widgetWrite(id: string, write: WidgetWrite) {
     const result = applyWidgetWrite(this.store, id, write);
@@ -300,6 +322,9 @@ export class Workspace {
         break;
       case "widget:status":
         store.reportWidget(msg.id, msg.hash, msg.error);
+        break;
+      case "widget:eject":
+        store.ejectWidget(msg.id);
         break;
       case "widget:state":
         // 组件里的操作不单独算一步撤销，也不打「已改」，随下一次快照一起记录

@@ -9,7 +9,7 @@ export function codeHash(code: string) {
 }
 
 /** 一次运行的指纹：模板组件的参数变了也算新的一版（会重新运行） */
-export const runHash = (code: string, w?: WidgetData) => codeHash(w?.ref ? `${code}\0${JSON.stringify(w.props ?? {})}` : code);
+export const runHash = (code: string, w?: WidgetData) => codeHash(w?.props ? `${code}\0${JSON.stringify(w.props)}` : code);
 
 /** 状态序列化后的上限，超过就拒绝写入 */
 export const STATE_MAX = 64_000;
@@ -47,7 +47,7 @@ export function cleanWidget(w: unknown): WidgetData | undefined {
   const { ref, props, state, digest } = w as Record<string, unknown>;
   const out: WidgetData = {};
   if (typeof ref === "string" && REF_RE.test(ref)) out.ref = ref;
-  const p = out.ref && props !== undefined ? cleanState(props) : undefined;
+  const p = props !== undefined ? cleanState(props) : undefined;
   if (p && "state" in p) out.props = p.state;
   const r = state === undefined ? undefined : cleanState(state);
   if (r && "state" in r && Object.keys(r.state).length) out.state = r.state;
@@ -58,7 +58,7 @@ export function cleanWidget(w: unknown): WidgetData | undefined {
 /** 给模型看的组件状态（canvas_read / 选中节点） */
 export function widgetStateText(w: WidgetData | undefined) {
   const parts: string[] = [];
-  if (w?.ref) parts.push(`<props>${JSON.stringify(w.props ?? {})}</props>`);
+  if (w?.ref || w?.props) parts.push(`<props>${JSON.stringify(w.props ?? {})}</props>`);
   if (w?.digest) parts.push(`<digest>${w.digest}</digest>`);
   if (w?.state && Object.keys(w.state).length) {
     const json = JSON.stringify(w.state);

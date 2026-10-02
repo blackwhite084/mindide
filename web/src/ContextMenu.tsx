@@ -6,14 +6,21 @@ export function ContextMenu() {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
 
-  // 贴边时向内收，避免菜单超出窗口
+  // 贴边时向内收，避免菜单超出窗口；表单内容变多（异步加载、切换步骤）时重新计算
   useLayoutEffect(() => {
     if (!menu || !ref.current) return;
-    const r = ref.current.getBoundingClientRect();
-    setPos({
-      x: Math.min(menu.x, window.innerWidth - r.width - 8),
-      y: Math.min(menu.y, window.innerHeight - r.height - 8),
-    });
+    const el = ref.current;
+    const fit = () => {
+      const r = el.getBoundingClientRect();
+      setPos({
+        x: Math.max(8, Math.min(menu.x, window.innerWidth - r.width - 8)),
+        y: Math.max(8, Math.min(menu.y, window.innerHeight - r.height - 8)),
+      });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [menu]);
 
   useEffect(() => {

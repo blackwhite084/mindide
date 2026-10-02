@@ -4,7 +4,7 @@ import { nanoid } from "nanoid";
 import type { AskAnswer, Board, BoardEdge, BoardGroup, BoardNode, ChatEntry, EdgePatch, EditField, GroupPatch, ServerMsg, Task, WidgetData } from "./types.ts";
 import { cleanDigest, cleanState, cleanWidget, runHash } from "./widget.ts";
 import { scopeOf, scopePath } from "./scope.ts";
-import { widgetCode } from "./skills.ts";
+import { findTemplate, widgetCode } from "./skills.ts";
 
 type Listener = (msg: ServerMsg) => void;
 
@@ -621,6 +621,21 @@ export class BoardStore {
     if (JSON.stringify(next) === JSON.stringify(node.widget ?? {})) return node;
     if (Object.keys(next).length) node.widget = next;
     else delete node.widget;
+    node.updatedAt = Date.now();
+    this.emit({ type: "node:upsert", node });
+    return node;
+  }
+
+  /** 模板组件转为自定义组件：代码复制进 md，去掉 ref；参数和状态保留 */
+  ejectWidget(id: string) {
+    const node = this.get(id);
+    const ref = node?.kind === "widget" ? node.widget?.ref : undefined;
+    if (!node || !ref) throw new Error(`节点 ${id} 不是模板组件`);
+    const t = findTemplate(ref);
+    if (!t) throw new Error(`找不到组件模板 ${ref}`);
+    const { ref: _ref, ...rest } = node.widget!;
+    node.md = t.code;
+    node.widget = rest;
     node.updatedAt = Date.now();
     this.emit({ type: "node:upsert", node });
     return node;
