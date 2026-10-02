@@ -327,6 +327,15 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
               </span>
             )}
             <span className="title">{node.title || summary.slice(0, 16) || "未命名"}</span>
+            {node.locked && (
+              <button
+                className="icon lock nodrag"
+                title="已锁定：AI 不能修改它和它的子孙，点击解锁"
+                onClick={() => client.patchNode(node.id, { locked: false })}
+              >
+                🔒
+              </button>
+            )}
             {node.pinned && (
               <button
                 className="icon nodrag"

@@ -74,6 +74,8 @@ export interface BoardNode {
   scope?: string;
   /** 模型仍在生成中的草稿节点 */
   draft?: boolean;
+  /** 用户锁定：AI 不能修改它和它的子孙，也不能在下面新增（用户手动编辑不受影响） */
+  locked?: boolean;
   /** 布局提示：放在父节点的哪一边（只对有父节点的节点有效） */
   side?: NodeSide;
   /** 子节点有序（步骤、排名、时间线……）：显示序号、按 seq 排列；默认无序，子节点按多列铺开 */
@@ -299,7 +301,7 @@ export interface VersionMeta {
 }
 
 export type NodePatch = Partial<
-  Pick<BoardNode, "title" | "summary" | "md" | "x" | "y" | "pinned" | "open" | "fold" | "parentId" | "tags" | "col" | "ordered" | "seq">
+  Pick<BoardNode, "title" | "summary" | "md" | "x" | "y" | "pinned" | "open" | "fold" | "parentId" | "tags" | "col" | "ordered" | "seq" | "locked">
 > & {
   /** auto：清除设置，跟随父级 */
   side?: NodeSide | "auto";

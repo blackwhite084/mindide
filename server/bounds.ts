@@ -60,10 +60,19 @@ export class Guard {
     if (this.reach === "chat") this.fail("不能修改白板");
   }
 
+  /** 用户锁定的节点（含锁定节点的子孙）：什么范围下都不能动 */
+  private ensureUnlocked(id: string, what: string) {
+    const by = this.store.lockedBy(id);
+    if (!by) return;
+    const where = by.id === id ? "已被用户锁定" : `在用户锁定的 ${this.name(by.id)} 里`;
+    throw new Error(`${this.name(id)} ${where}，${what}。需要改时在回复里请用户解锁`);
+  }
+
   /** 新建节点：parent 为 null 表示新主题，scope 是新主题会放进的白板 */
   create(parent: string | null, scope: string | undefined) {
     this.ensureWritable();
     if (parent) {
+      this.ensureUnlocked(parent, "不能在下面新增");
       if (!this.within(parent)) this.fail(`不能在 ${this.name(parent)} 下面新建`);
       return;
     }
@@ -74,6 +83,7 @@ export class Guard {
   /** 修改、移动、删除已有节点 */
   touch(id: string) {
     this.ensureWritable();
+    this.ensureUnlocked(id, "不能修改、移动或删除");
     if (!this.within(id)) this.fail(`${this.name(id)} 不在允许改动的范围里`);
     if (this.bounds.protect && this.nodes.has(id)) this.fail(`${this.name(id)} 是已有内容，用户要求保护，只能在它下面新增`);
   }
@@ -82,20 +92,30 @@ export class Guard {
   move(id: string, parent: string | null) {
     this.touch(id);
     if (parent) {
+      this.ensureUnlocked(parent, "不能挂到它下面");
       if (!this.within(parent)) this.fail(`不能挂到 ${this.name(parent)} 下面`);
     } else if (this.reach === "subtree") this.fail("不能变成独立主题");
   }
 
-  /** 建立 / 修改关系线：新建只要两端在范围里，修改已有的关系线算改动 */
+  /** 删除节点、把节点转为子白板：子节点会换到别处，锁定的子节点不能被带走 */
+  detach(id: string) {
+    this.touch(id);
+    for (const c of this.store.children(id)) this.ensureUnlocked(c.id, "不能改变它的位置");
+  }
+
+  /** 建立 / 修改关系线：新建只要两端在范围里（连到锁定节点也可以），修改已有的关系线算改动 */
   link(source: string, target: string) {
     this.ensureWritable();
     for (const id of [source, target]) if (!this.within(id)) this.fail(`${this.name(id)} 不在允许改动的范围里`);
     const e = this.store.findEdge(source, target);
-    if (e && this.bounds.protect && this.edges.has(e.id)) this.fail("这条关系线是已有内容，用户要求保护");
+    if (!e || !this.edges.has(e.id)) return;
+    for (const id of [source, target]) this.ensureUnlocked(id, "不能修改它已有的关系线");
+    if (this.bounds.protect && this.edges.has(e.id)) this.fail("这条关系线是已有内容，用户要求保护");
   }
 
   unlink(edgeId: string, source: string, target: string) {
     this.ensureWritable();
+    if (this.edges.has(edgeId)) for (const id of [source, target]) this.ensureUnlocked(id, "不能删除它已有的关系线");
     for (const id of [source, target]) if (!this.within(id)) this.fail(`${this.name(id)} 不在允许改动的范围里`);
     if (this.bounds.protect && this.edges.has(edgeId)) this.fail("这条关系线是已有内容，用户要求保护");
   }
@@ -134,6 +154,10 @@ export class Guard {
         parts.push(`只能改动用户所在的这一层白板（${this.store.scopeName(this.view)}）上的内容，不能动其他白板，也不能跨白板移动。`);
         break;
     }
+    const locked = this.store.board.nodes.filter((n) => n.locked);
+    if (locked.length) {
+      parts.push(`用户锁定了 ${locked.map((n) => this.name(n.id)).join("、")}：它们和它们的子孙都不能修改、移动、删除，也不能在下面新增。`);
+    }
     if (this.bounds.protect) {
       parts.push("保护已有内容：这一轮之前就有的节点、关系线、分组都不能修改、移动或删除，只能在它们下面新增；你这一轮新建的内容可以随意修改。");
     }
@@ -141,10 +165,9 @@ export class Guard {
   }
 }
 
-/** 不限范围、也不保护时不需要检查 */
+/** 没有指定范围时不限，但锁定的节点仍然不能动 */
 export function makeGuard(store: BoardStore, bounds: AiBounds | undefined, roots: string[], view: string | undefined) {
-  if (!bounds || (bounds.reach === "all" && !bounds.protect)) return undefined;
-  return new Guard(store, bounds, roots, view);
+  return new Guard(store, bounds ?? { reach: "all", protect: false }, roots, view);
 }
 
 const REACHES = new Set(["chat", "subtree", "board", "all"]);

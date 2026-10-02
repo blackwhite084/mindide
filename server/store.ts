@@ -117,6 +117,14 @@ export class BoardStore {
     if (!node.scope) delete node.scope;
   }
 
+  /** 让这个节点被锁定的节点：它自己或最近的锁定祖先 */
+  lockedBy(id: string) {
+    for (let n = this.get(id), i = 0; n && i < 10_000; n = n.parentId ? this.get(n.parentId) : undefined, i++) {
+      if (n.locked) return n;
+    }
+    return undefined;
+  }
+
   isDescendant(id: string, ancestorId: string): boolean {
     for (let n = this.get(id); n?.parentId; n = this.get(n.parentId)) {
       if (n.parentId === ancestorId) return true;
@@ -213,6 +221,7 @@ export class BoardStore {
     }
     if (node.tags && !node.tags.length) delete node.tags;
     if (!node.subboard) delete node.subboard;
+    if (!node.locked) delete node.locked;
     if (node.parentId || !node.groupId || !this.getGroup(node.groupId)) delete node.groupId;
     this.fixScope(node);
     // 换了分组或白板：原来固定的位置是相对旧位置的，不再有意义
@@ -810,7 +819,7 @@ export function normalizeTags(tags: readonly string[]): string[] {
 }
 
 const SIDE_TEXT = { left: "{左}", right: "{右}", bottom: "{下}" };
-const tagText = (n: BoardNode) => (n.ordered ? " {子节点有序}" : "") + (n.parentId && n.side ? ` ${SIDE_TEXT[n.side]}` : "") + (n.tags?.length ? " " + n.tags.map((t) => `#${t}`).join(" ") : "");
+const tagText = (n: BoardNode) => (n.locked ? " {🔒锁定}" : "") + (n.ordered ? " {子节点有序}" : "") + (n.parentId && n.side ? ` ${SIDE_TEXT[n.side]}` : "") + (n.tags?.length ? " " + n.tags.map((t) => `#${t}`).join(" ") : "");
 
 function stripUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;

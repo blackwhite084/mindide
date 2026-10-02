@@ -583,6 +583,16 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
               ]
             : []),
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={selected} /> }) },
+          ...(() => {
+            const lock = !selected.every((sid) => state.nodes.get(sid)?.locked);
+            return [
+              {
+                label: lock ? `🔒 锁定 ${selected.length} 个节点` : `解除锁定 ${selected.length} 个节点`,
+                hint: lock ? "AI 不能改" : undefined,
+                onClick: () => selected.forEach((sid) => client.patchNode(sid, { locked: lock })),
+              },
+            ];
+          })(),
           { sep: true },
           { label: `删除 ${selected.length} 个节点`, danger: true, onClick: () => selected.forEach((sid) => client.send({ type: "node:delete", id: sid })) },
         ]
@@ -609,6 +619,9 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
             ? [{ label: "转为自定义组件", hint: "可改代码，失去模板权限", onClick: () => client.send({ type: "widget:eject", id }) }]
             : []),
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={[id]} /> }) },
+          n.locked
+            ? { label: "解除锁定", onClick: () => client.patchNode(id, { locked: false }) }
+            : { label: "🔒 锁定", hint: "AI 不能改它和子孙", onClick: () => client.patchNode(id, { locked: true }) },
           { label: "添加子节点", hint: "Tab", onClick: () => client.createNode(id) },
           {
             label: "插入组件…",

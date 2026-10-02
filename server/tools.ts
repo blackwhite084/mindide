@@ -413,7 +413,7 @@ export function createCanvasTools(ctx: ToolContext) {
     parameters: Type.Object({ id: Type.String() }),
     execute: async (_id, { id }) => {
       const node = must(ctx, id);
-      ctx.guard?.()?.touch(node.id);
+      ctx.guard?.()?.detach(node.id);
       ctx.store.deleteNode(node.id);
       return result(`已删除「${node.title || firstLine(node.md)}」`);
     },
@@ -534,7 +534,8 @@ export function createCanvasTools(ctx: ToolContext) {
       if (g) {
         if (dissolve || boardId) g.crossBoard();
         g.layout("动子白板");
-        for (const i of [...(ids ?? []), ...(id ? [id] : [])]) g.touch(must(ctx, i).id);
+        for (const i of ids ?? []) g.touch(must(ctx, i).id);
+        if (id) g.detach(must(ctx, id).id);
       }
       if (dissolve) {
         if (!boardId) throw new Error("解散需要 boardId");
