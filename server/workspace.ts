@@ -4,7 +4,8 @@ import { ConversationStore } from "./conversations.ts";
 import { SourceLibrary } from "./sources.ts";
 import { BoardHistory } from "./history.ts";
 import { BoardStore } from "./store.ts";
-import type { ClientMsg, ServerMsg } from "./types.ts";
+import type { ClientMsg, ServerMsg, WidgetWrite } from "./types.ts";
+import { applyWidgetWrite } from "./widgetWrite.ts";
 import { LEGACY_CONVERSATION, VersionTree } from "./versions.ts";
 
 const MANUAL = new Set([
@@ -159,6 +160,13 @@ export class Workspace {
     this.manualTimer = setTimeout(() => {
       if (!this.main.busy) this.versions.commit("手动编辑", this.main.messages);
     }, 2500);
+  }
+
+  /** 模板组件修改自己的子树：和手动编辑一样记录版本、可以撤销 */
+  widgetWrite(id: string, write: WidgetWrite) {
+    const result = applyWidgetWrite(this.store, id, write);
+    this.manualEdit();
+    return result;
   }
 
   async handle(msg: ClientMsg) {

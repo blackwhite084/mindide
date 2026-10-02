@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import Schema from "typebox/schema";
 import { cleanState } from "./widget.ts";
+import type { WidgetPermission } from "./types.ts";
 
 export interface WidgetTemplate {
   /** 技能名/模板名，如 kanban/board */
@@ -11,8 +12,12 @@ export interface WidgetTemplate {
   description: string;
   /** props 的 JSON Schema（type: object） */
   props?: Record<string, unknown>;
+  /** 允许组件修改自己子树的哪些方面 */
+  permissions: WidgetPermission[];
   code: string;
 }
+
+const PERMISSIONS: Record<WidgetPermission, string> = { tags: "改标签", edit: "改内容", create: "新建", delete: "删除" };
 
 /** 读取一个技能目录下的组件模板；清单写错的跳过 */
 export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
@@ -31,6 +36,7 @@ export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
         title: String(m.title ?? name),
         description: String(m.description ?? ""),
         ...(m.props && typeof m.props === "object" ? { props: m.props } : {}),
+        permissions: (Array.isArray(m.permissions) ? m.permissions : []).filter((p: string): p is WidgetPermission => p in PERMISSIONS),
         code: readFileSync(html, "utf8"),
       });
     } catch {
@@ -42,7 +48,10 @@ export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
 
 /** 给模型看的模板说明：名字、用途和参数（不含代码） */
 export function templateBrief(t: WidgetTemplate) {
-  return `- ${t.ref}「${t.title}」：${t.description}${t.props ? `\n  props: ${JSON.stringify(t.props)}` : "\n  （没有参数）"}`;
+  const props = t.props ? `\n  props: ${JSON.stringify(t.props)}` : "\n  （没有参数）";
+  // 让模型知道子节点可能被用户在组件里改动
+  const perms = t.permissions.length ? `\n  用户可以在组件里直接对它的子节点：${t.permissions.map((p) => PERMISSIONS[p]).join("、")}` : "";
+  return `- ${t.ref}「${t.title}」：${t.description}${props}${perms}`;
 }
 
 /** 合并默认值并校验 props；不合法时返回错误说明 */

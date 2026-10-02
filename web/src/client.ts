@@ -17,6 +17,7 @@ import type {
   ServerMsg,
   Task,
   VersionMeta,
+  WidgetWrite,
 } from "../../server/types.ts";
 import { animator } from "./animator.ts";
 import { scopeOf } from "../../server/scope.ts";
@@ -90,6 +91,9 @@ class Client {
   private outbox: ClientMsg[] = [];
   /** 新建后需要立即进入编辑状态的节点 */
   editRequest: string | undefined;
+  /** 等待服务端回复的组件写操作 */
+  private widgetCalls = new Map<string, { resolve: (r?: string) => void; reject: (e: Error) => void }>();
+  private widgetSeq = 0;
 
   connect() {
     const proto = location.protocol === "https:" ? "wss" : "ws";
@@ -137,6 +141,13 @@ class Client {
         this.set({ compare: null });
         this.loadBoard(msg.board);
         break;
+      case "widget:reply": {
+        const call = this.widgetCalls.get(msg.req);
+        this.widgetCalls.delete(msg.req);
+        if (msg.ok) call?.resolve(msg.result);
+        else call?.reject(new Error(msg.error ?? "操作失败"));
+        break;
+      }
       case "version:board": {
         const meta = s.versions.find((v) => v.id === msg.id);
         this.set({ compare: { id: msg.id, label: meta?.label ?? "历史版本", board: msg.board } });
@@ -290,6 +301,19 @@ class Client {
   /** 本地立即更新并同步给服务端（避免拖动、折叠等操作等待往返） */
   setTagFilter(tag: string | null) {
     this.set({ tagFilter: tag });
+  }
+
+  /** 模板组件修改自己的子树；服务端检查权限，失败时 reject */
+  widgetWrite(id: string, write: WidgetWrite): Promise<string | undefined> {
+    const req = `${Date.now().toString(36)}-${++this.widgetSeq}`;
+    return new Promise((resolve, reject) => {
+      this.widgetCalls.set(req, { resolve, reject });
+      this.send({ type: "widget:write", id, req, write });
+      setTimeout(() => {
+        if (!this.widgetCalls.delete(req)) return;
+        reject(new Error("服务端没有响应"));
+      }, 10_000);
+    });
   }
 
   patchNode(id: string, patch: NodePatch) {

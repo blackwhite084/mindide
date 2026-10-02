@@ -91,6 +91,17 @@ export interface BoardNode {
   updatedAt: number;
 }
 
+/** 模板组件可以声明的权限，范围都限于组件自己的子树（不含组件本身） */
+export type WidgetPermission = "tags" | "edit" | "create" | "delete";
+
+/** 模板组件对子树的写操作；需要模板清单里声明对应权限 */
+export type WidgetWrite =
+  /** 改标题 / 摘要 / 正文要 edit 权限，改标签要 tags 权限 */
+  | { op: "update"; target: string; title?: string; summary?: string; md?: string; addTags?: string[]; removeTags?: string[] }
+  /** parentId 省略时挂在组件下面；返回新节点 id */
+  | { op: "create"; parentId?: string; title: string; summary?: string; md?: string; tags?: string[] }
+  | { op: "delete"; target: string };
+
 /** 组件节点的附加数据。state / digest 主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
 export interface WidgetData {
   /** 模板组件：技能名/模板名（如 kanban/board），代码取自模板，节点的 md 为空；没有则是自己写代码的组件 */
@@ -268,6 +279,8 @@ export type ServerMsg =
   | { type: "boards"; boards: BoardMeta[]; current: string }
   | { type: "sources"; sources: Source[] }
   | { type: "version:board"; id: string; board: Board }
+  /** widget:write 的结果（只发给发起的连接）；创建节点时 result 是新节点 id */
+  | { type: "widget:reply"; req: string; ok: boolean; result?: string; error?: string }
   | { type: "recentDirs"; dirs: { path: string; name: string; lastUsed: number }[] }
   | { type: "skills"; skills: SkillInfo[] }
   | { type: "models"; models: ModelInfo[]; current: string | null; thinking: ThinkingLevel }
@@ -348,6 +361,8 @@ export type ClientMsg =
   | { type: "recentDirs:forget"; path: string }
   /** 组件节点在前端运行后的结果（hash 对应运行的那版代码） */
   | { type: "widget:status"; id: string; hash: string; error: string | null }
+  /** 模板组件修改自己的子树；结果只回给发起的连接（widget:reply） */
+  | { type: "widget:write"; id: string; req: string; write: WidgetWrite }
   /** 组件运行时写入的状态 / 描述（只传变了的那项） */
   | { type: "widget:state"; id: string; state?: Record<string, unknown>; digest?: string }
   | { type: "model:set"; key: string }

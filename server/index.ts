@@ -142,6 +142,14 @@ app.get("/ws", { websocket: true }, async (socket) => {
 
 async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Promise<void>, send: Send) {
   switch (msg.type) {
+    case "widget:write": {
+      try {
+        send({ type: "widget:reply", req: msg.req, ok: true, result: ws.widgetWrite(msg.id, msg.write) });
+      } catch (err: any) {
+        send({ type: "widget:reply", req: msg.req, ok: false, error: err?.message ?? String(err) });
+      }
+      return;
+    }
     case "version:get": {
       const v = ws.versions.get(msg.id);
       if (v) send({ type: "version:board", id: v.id, board: v.board });

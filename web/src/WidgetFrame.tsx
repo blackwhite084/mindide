@@ -25,6 +25,14 @@ body { padding: 2px; overflow-x: hidden; }
   let state = {};
   const cbs = [];
   const list = (v) => (v == null ? [] : (Array.isArray(v) ? v : [v]).map(String));
+  const calls = new Map();
+  let seq = 0;
+  // 修改子树：返回 Promise，没有权限或参数不对时 reject
+  const call = (write) => new Promise((resolve, reject) => {
+    const req = ++seq;
+    calls.set(req, { resolve, reject });
+    post({ type: "write", req, write });
+  });
   window.minder = {
     get data() { return data; },
     get state() { return state; },
@@ -45,9 +53,19 @@ body { padding: 2px; overflow-x: hidden; }
     },
     setDigest(text) { post({ type: "digest", text: String(text == null ? "" : text) }); },
     setTags(add, remove) { post({ type: "tags", add: list(add), remove: list(remove) }); },
+    updateNode: (id, patch) => call(Object.assign({}, patch, { op: "update", target: id })),
+    createNode: (init) => call(Object.assign({}, init, { op: "create" })),
+    deleteNode: (id) => call({ op: "delete", target: id }),
   };
   addEventListener("message", (e) => {
-    if (e.source !== parent || !e.data || !e.data.__minder || e.data.type !== "data") return;
+    if (e.source !== parent || !e.data || !e.data.__minder) return;
+    if (e.data.type === "reply") {
+      const c = calls.get(e.data.req);
+      calls.delete(e.data.req);
+      if (c) e.data.ok ? c.resolve(e.data.result) : c.reject(new Error(e.data.error));
+      return;
+    }
+    if (e.data.type !== "data") return;
     // 带 state 说明状态来自外部（首次运行、模型修改、另一个窗口），否则保留本地的
     if ("state" in e.data) state = e.data.state || {};
     data = Object.assign({}, e.data.data, { state });
@@ -264,6 +282,15 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
       if (e.source !== ref.current?.contentWindow || !e.data?.__minder) return;
       const m = e.data;
       if (syncRef.current.onMessage(m)) return;
+      if (m.type === "write" && m.write && typeof m.write === "object") {
+        const win = e.source as Window;
+        const reply = (r: { ok: boolean; result?: string; error?: string }) => win.postMessage({ __minder: 1, type: "reply", req: m.req, ...r }, "*");
+        client.widgetWrite(node.id, m.write).then(
+          (result) => reply({ ok: true, result }),
+          (err: Error) => reply({ ok: false, error: err.message }),
+        );
+        return;
+      }
       if (m.type === "resize" && typeof m.h === "number") {
         setHeight(Math.max(MIN_H, Math.min(MAX_H, m.h)));
       } else if (m.type === "error" && typeof m.message === "string") {

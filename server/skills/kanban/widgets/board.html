@@ -1,25 +1,46 @@
 <style>
   .board { display: grid; gap: 8px; align-items: start; }
-  .col { min-width: 0; background: rgba(255, 255, 255, 0.03); border: 1px solid #2c323b; border-radius: 8px; }
+  .col { min-width: 0; background: rgba(255, 255, 255, 0.03); border: 1px solid #2c323b; border-radius: 8px; transition: border-color 0.12s, background 0.12s; }
+  .col.over { border-color: #7aa2f7; background: rgba(122, 162, 247, 0.08); }
   .col-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px; cursor: pointer; user-select: none; }
   .col-head .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
   .col-head .name { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .col-head .count { color: #8b939e; font-size: 12px; }
   .col-head .fold { color: #8b939e; font-size: 10px; width: 10px; }
   .cards { display: flex; flex-direction: column; gap: 6px; padding: 0 6px 6px; }
-  .card { background: #20252c; border: 1px solid #333a44; border-radius: 6px; padding: 6px 8px; }
-  .card .title { font-size: 12.5px; line-height: 1.4; word-break: break-word; }
+  .card { position: relative; background: #20252c; border: 1px solid #333a44; border-radius: 6px; padding: 6px 8px; cursor: grab; touch-action: none; user-select: none; }
+  .card.dragging { opacity: 0.35; }
+  .ghost { position: fixed; z-index: 10; pointer-events: none; opacity: 0.9; transform: rotate(2deg); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); cursor: grabbing; }
+  .card.pending { opacity: 0.6; }
+  .card .title { font-size: 12.5px; line-height: 1.4; word-break: break-word; padding-right: 12px; }
   .card .summary { color: #8b939e; font-size: 11.5px; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .card .tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
   .card .tag { font-size: 10.5px; color: #7dcfff; background: rgba(125, 207, 255, 0.1); border-radius: 4px; padding: 0 4px; }
-  .empty { color: #5c6470; font-size: 11.5px; padding: 2px 4px 4px; }
+  .card .del { position: absolute; top: 3px; right: 4px; display: none; border: none; background: none; color: #8b939e; cursor: pointer; font-size: 13px; line-height: 1; padding: 2px; }
+  .card:hover .del { display: block; }
+  .card .del:hover { color: #f7768e; }
+  input.edit { width: 100%; box-sizing: border-box; background: #15181d; color: #e6e8eb; border: 1px solid #7aa2f7; border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 12.5px; outline: none; }
+  .add { color: #8b939e; font-size: 12px; padding: 3px 4px; cursor: pointer; border-radius: 4px; }
+  .add:hover { color: #e6e8eb; background: rgba(255, 255, 255, 0.05); }
+  .empty { color: #5c6470; font-size: 11.5px; padding: 2px 4px; }
   .hint { color: #8b939e; font-size: 12px; padding: 4px 2px; }
+  .err { color: #f7768e; font-size: 12px; padding: 0 2px 6px; }
 </style>
 <div id="root"></div>
 <script>
   const COLORS = ["#8b939e", "#e0af68", "#9ece6a", "#7aa2f7", "#bb9af7", "#f7768e"];
   const root = document.getElementById("root");
   let lastDigest = null;
+  /** 拖动后还没等到白板更新的卡片：id → 目标列标签 */
+  const moving = new Map();
+  /** 正在添加任务的列、正在改名的卡片 */
+  let adding = null;
+  let editing = null;
+  /** 当前的输入框，跨渲染复用同一个元素，重新渲染时不丢输入、不丢焦点 */
+  let box = null;
+  let error = "";
+  /** 拖动中的卡片：{ id, ghost, dx, dy } */
+  let drag = null;
 
   function el(tag, cls, text) {
     const e = document.createElement(tag);
@@ -28,17 +49,82 @@
     return e;
   }
 
+  function fail(err) {
+    error = String((err && err.message) || err);
+    rerender();
+    setTimeout(() => {
+      error = "";
+      rerender();
+    }, 4000);
+  }
+
+  const rerender = () => minder.data && render(minder.data);
+
+  /** 输入框：回车提交，Esc 取消，失焦也算取消。key 相同时复用已有的输入框 */
+  function input(key, initial, onSubmit, onCancel) {
+    if (box && box.key === key) {
+      Object.assign(box, { onSubmit, onCancel });
+      return box.el;
+    }
+    const e = el("input", "edit");
+    e.value = initial;
+    const me = { key, el: e, onSubmit, onCancel, sel: [initial.length, initial.length] };
+    e.onkeydown = (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        const v = e.value.trim();
+        if (v) me.onSubmit(v);
+        else me.onCancel();
+      } else if (ev.key === "Escape") me.onCancel();
+    };
+    // 重新渲染时输入框会被摘下再放回去，那一下的失焦不算
+    e.onblur = () => setTimeout(() => box === me && e.isConnected && document.activeElement !== e && me.onCancel(), 0);
+    box = me;
+    return e;
+  }
+
+  function closeInput() {
+    box = null;
+    adding = null;
+    editing = null;
+  }
+
+  function columnOf(n, columns) {
+    if (moving.has(n.id)) return columns.findIndex((c) => c.tag === moving.get(n.id));
+    const i = columns.findIndex((c) => n.tags.includes(c.tag));
+    return i < 0 ? 0 : i;
+  }
+
+  function moveTo(id, col, columns) {
+    const n = minder.node(id);
+    if (!n || columnOf(n, columns) === columns.indexOf(col)) return;
+    moving.set(id, col.tag);
+    rerender();
+    const others = columns.map((c) => c.tag).filter((t) => t !== col.tag && n.tags.includes(t));
+    minder
+      .updateNode(id, { addTags: [col.tag], removeTags: others })
+      .catch((e) => {
+        moving.delete(id);
+        fail(e);
+      });
+  }
+
   function render(data) {
+    if (box && document.activeElement === box.el) box.sel = [box.el.selectionStart, box.el.selectionEnd];
     const columns = minder.props.columns || [];
     const collapsed = (data.state && data.state.collapsed) || {};
     const colTags = new Set(columns.map((c) => c.tag));
-    const buckets = columns.map(() => []);
-    for (const n of minder.children()) {
-      const i = columns.findIndex((c) => n.tags.includes(c.tag));
-      buckets[i < 0 ? 0 : i].push(n);
+    const kids = minder.children();
+    // 白板已经反映了拖动结果的，不再需要临时位置
+    for (const [id, tag] of moving) {
+      const n = kids.find((k) => k.id === id);
+      if (!n || n.tags.includes(tag)) moving.delete(id);
     }
+    const buckets = columns.map(() => []);
+    for (const n of kids) buckets[Math.max(0, columnOf(n, columns))].push(n);
 
     root.textContent = "";
+    if (error) root.appendChild(el("div", "err", error));
     if (!columns.length) {
       root.appendChild(el("div", "hint", "没有配置分列"));
       return;
@@ -47,8 +133,8 @@
     board.style.gridTemplateColumns = `repeat(${columns.length}, minmax(0, 1fr))`;
     columns.forEach((c, i) => {
       const col = el("div", "col");
-      const head = el("div", "col-head");
       const folded = !!collapsed[c.tag];
+      const head = el("div", "col-head");
       head.appendChild(el("span", "fold", folded ? "▸" : "▾"));
       const dot = el("span", "dot");
       dot.style.background = COLORS[i % COLORS.length];
@@ -57,29 +143,53 @@
       head.appendChild(el("span", "count", String(buckets[i].length)));
       head.onclick = () => {
         minder.setState({ collapsed: Object.assign({}, collapsed, { [c.tag]: !folded }) });
-        render(minder.data);
+        rerender();
       };
       col.appendChild(head);
+
+      // 折叠的列也可以接收拖进来的卡片
+      col.dataset.tag = c.tag;
+
       if (!folded) {
         const cards = el("div", "cards");
-        if (!buckets[i].length) cards.appendChild(el("div", "empty", "（空）"));
-        for (const n of buckets[i]) {
-          const card = el("div", "card");
-          card.appendChild(el("div", "title", n.title || "（无标题）"));
-          if (n.summary) card.appendChild(el("div", "summary", n.summary));
-          const extra = n.tags.filter((t) => !colTags.has(t));
-          if (extra.length) {
-            const tags = el("div", "tags");
-            for (const t of extra) tags.appendChild(el("span", "tag", "#" + t));
-            card.appendChild(tags);
-          }
-          cards.appendChild(card);
+        if (!buckets[i].length && adding !== c.tag) cards.appendChild(el("div", "empty", "（空）"));
+        for (const n of buckets[i]) cards.appendChild(card(n, colTags));
+        if (adding === c.tag) {
+          cards.appendChild(
+            input(
+              "add:" + c.tag,
+              "",
+              (title) => {
+                // 连续添加：输入框保持打开
+                box.el.value = "";
+                box.sel = [0, 0];
+                minder.createNode({ title, tags: [c.tag] }).catch(fail);
+              },
+              () => {
+                closeInput();
+                rerender();
+              },
+            ),
+          );
+        } else {
+          const add = el("div", "add", "+ 添加任务");
+          add.onclick = () => {
+            closeInput();
+            adding = c.tag;
+            rerender();
+          };
+          cards.appendChild(add);
         }
         col.appendChild(cards);
       }
       board.appendChild(col);
     });
     root.appendChild(board);
+    // 同步聚焦，渲染和下一次按键之间没有空档
+    if (box && box.el.isConnected) {
+      box.el.focus();
+      box.el.setSelectionRange(box.sel[0], box.sel[1]);
+    } else box = null;
 
     const digest = columns.map((c, i) => `${c.label} ${buckets[i].length}`).join(" · ");
     if (digest !== lastDigest) {
@@ -87,6 +197,95 @@
       minder.setDigest(digest);
     }
   }
+
+  function card(n, colTags) {
+    const card = el("div", "card" + (moving.has(n.id) ? " pending" : "") + (drag && drag.id === n.id ? " dragging" : ""));
+    if (editing === n.id) {
+      card.appendChild(
+        input(
+          "edit:" + n.id,
+          n.title,
+          (title) => {
+            closeInput();
+            if (title !== n.title) minder.updateNode(n.id, { title }).catch(fail);
+            rerender();
+          },
+          () => {
+            closeInput();
+            rerender();
+          },
+        ),
+      );
+      return card;
+    }
+    card.dataset.id = n.id;
+    card.onpointerdown = (e) => startDrag(e, card, n.id);
+    const title = el("div", "title", n.title || "（无标题）");
+    title.title = "双击改名";
+    title.ondblclick = () => {
+      closeInput();
+      editing = n.id;
+      rerender();
+    };
+    card.appendChild(title);
+    if (n.summary) card.appendChild(el("div", "summary", n.summary));
+    const extra = n.tags.filter((t) => !colTags.has(t));
+    if (extra.length) {
+      const tags = el("div", "tags");
+      for (const t of extra) tags.appendChild(el("span", "tag", "#" + t));
+      card.appendChild(tags);
+    }
+    const del = el("button", "del", "×");
+    del.title = "删除（可撤销）";
+    del.onclick = (e) => {
+      e.stopPropagation();
+      minder.deleteNode(n.id).catch(fail);
+    };
+    card.appendChild(del);
+    return card;
+  }
+
+  // 用 Pointer Events 拖动（沙箱 iframe 里的 HTML5 拖放不可靠，也不支持触屏）：移动超过几像素才算拖动，否则是普通点击
+  function startDrag(e, card, id) {
+    if (e.button !== 0 || e.target.closest(".del")) return;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    const move = (ev) => {
+      if (!drag) {
+        if (Math.hypot(ev.clientX - sx, ev.clientY - sy) < 4) return;
+        const r = card.getBoundingClientRect();
+        const ghost = card.cloneNode(true);
+        ghost.classList.add("ghost");
+        ghost.style.width = r.width + "px";
+        document.body.appendChild(ghost);
+        drag = { id, ghost, dx: sx - r.left, dy: sy - r.top };
+        card.classList.add("dragging");
+      }
+      drag.ghost.style.left = ev.clientX - drag.dx + "px";
+      drag.ghost.style.top = ev.clientY - drag.dy + "px";
+      const over = colAt(ev);
+      for (const c of document.querySelectorAll(".col")) c.classList.toggle("over", c === over);
+    };
+    const up = (ev) => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      if (!drag) return;
+      const over = ev.type === "pointerup" ? colAt(ev) : null;
+      drag.ghost.remove();
+      drag = null;
+      for (const c of document.querySelectorAll(".col")) c.classList.remove("over");
+      document.querySelector(".card.dragging")?.classList.remove("dragging");
+      const columns = minder.props.columns || [];
+      const col = over && columns.find((c) => c.tag === over.dataset.tag);
+      if (col) moveTo(id, col, columns);
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+  }
+
+  const colAt = (ev) => document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".col") ?? null;
 
   minder.onData(render);
 </script>
