@@ -10,12 +10,13 @@ import {
 import { nanoid } from "nanoid";
 import { firstLine, type BoardStore } from "./store.ts";
 import { DraftTracker } from "./drafts.ts";
+import { makeGuard, type Guard } from "./bounds.ts";
 import { createCanvasTools, tagAttr, type ToolContext } from "./tools.ts";
 import { widgetStateText } from "./widget.ts";
 import { settings } from "./settings.ts";
 import { createSourceTools } from "./sourceTools.ts";
 import type { SourceLibrary } from "./sources.ts";
-import type { Activity, BoardNode, ModelInfo, Task, ThinkingLevel } from "./types.ts";
+import type { Activity, AiBounds, BoardNode, ModelInfo, Task, ThinkingLevel } from "./types.ts";
 import { WEB_TOOLS } from "./web.ts";
 import { findSkill, skillBlock, skillsPrompt, parseSkillCommand } from "./skills.ts";
 
@@ -273,6 +274,13 @@ interface Pending {
   contextNodeIds: string[];
   /** 发消息时用户所在的子白板 */
   view?: string;
+  bounds?: AiBounds;
+}
+
+/** 写进 prompt 的改动范围说明 */
+function boundsBlock(guard: Guard | undefined) {
+  const text = guard?.describe();
+  return text ? `[改动范围]\n${text}` : undefined;
 }
 
 /** 主对话：内容写到白板，对话过程写到对话记录 */
@@ -284,6 +292,8 @@ export class MainAgent {
   /** 用户所在的子白板（undefined 为主白板）：新主题默认放在这里 */
   private view: string | undefined;
   private aiEntry: string | undefined;
+  /** 当前这条消息的改动范围 */
+  private guard: Guard | undefined;
   private runLabel: string | undefined;
   private suppressSettle = false;
   private drafts!: DraftTracker;
@@ -300,14 +310,18 @@ export class MainAgent {
   async init() {
     const defaultParent = () => this.focus.find((id) => this.store.get(id)) ?? null;
     const view = () => (this.view && this.store.get(this.view)?.subboard ? this.view : undefined);
-    this.drafts = new DraftTracker(this.store, defaultParent, view);
+    const guard = () => this.guard;
+    this.drafts = new DraftTracker(this.store, defaultParent, view, guard);
     const ctx: ToolContext = {
       store: this.store,
       by: "AI",
       defaultParent,
       view,
+      guard,
       claimDraft: (id) => this.drafts.claim(id),
-      dispatch: (title, instructions, ids) => this.tasks.run(title, instructions, ids.length ? ids : this.focus, view()),
+      // 后台任务继承这条消息的改动范围
+      dispatch: (title, instructions, ids) =>
+        this.tasks.run(title, instructions, ids.length ? ids : this.focus, view(), this.guard && { bounds: this.guard.bounds, roots: this.guard.roots }),
       skills: true,
     };
     this.session = await makeSession(() => MAIN_PROMPT + skillsPrompt(), ctx, this.sources);
@@ -324,15 +338,15 @@ export class MainAgent {
     };
   }
 
-  chat(text: string, mode: "queue" | "steer", contextNodeIds: string[], view?: string) {
+  chat(text: string, mode: "queue" | "steer", contextNodeIds: string[], view?: string, bounds?: AiBounds) {
     const cmd = parseSkillCommand(text);
     const skill = cmd && findSkill(cmd.name);
     if (cmd && !skill) {
       this.store.emit({ type: "error", message: `技能 ${cmd.name} 不存在` });
       return;
     }
-    const prompt = this.composePrompt(text, contextNodeIds, view, skill ? skillBlock(skill) : undefined, cmd?.args);
-    this.pending.set(prompt, { text, contextNodeIds, view });
+    const prompt = this.composePrompt(text, contextNodeIds, view, bounds, skill ? skillBlock(skill) : undefined, cmd?.args);
+    this.pending.set(prompt, { text, contextNodeIds, view, bounds });
     if (this.session.isStreaming && this.aiEntry) skipAsks(this.store, this.store.getChat(this.aiEntry)?.activity);
     const run = this.session.isStreaming
       ? this.session.prompt(prompt, { streamingBehavior: mode === "steer" ? "steer" : "followUp" })
@@ -340,7 +354,7 @@ export class MainAgent {
     run.catch((err) => this.store.emit({ type: "error", message: String(err?.message ?? err) }));
   }
 
-  private composePrompt(text: string, contextNodeIds: string[], view?: string, skill?: string, skillArgs?: string) {
+  private composePrompt(text: string, contextNodeIds: string[], view?: string, bounds?: AiBounds, skill?: string, skillArgs?: string) {
     const parts = [`[白板索引]\n${this.store.outline()}`];
     const entry = view ? this.store.get(view) : undefined;
     if (entry?.subboard) {
@@ -349,6 +363,8 @@ export class MainAgent {
           "用户眼前只有这块子白板；新主题默认放在这里，其他白板上的改动用户暂时看不到。",
       );
     }
+    const scope = boundsBlock(makeGuard(this.store, bounds, contextNodeIds, entry?.subboard ? entry.id : undefined));
+    if (scope) parts.push(scope);
     if (skill) parts.push(`[用户指定的技能]\n${skill}`);
     const sources = this.sources?.outline();
     if (sources) parts.push(`[参考资料]\n${sources}`);
@@ -429,6 +445,7 @@ export class MainAgent {
     this.session.agent.state.messages = messages as any;
     this.focus = [];
     this.view = undefined;
+    this.guard = undefined;
     this.aiEntry = undefined;
     this.runLabel = undefined;
     this.store.emit({ type: "queue", queue: this.queueState() });
@@ -470,8 +487,10 @@ export class MainAgent {
         this.aiEntry = undefined;
         this.focus = p?.contextNodeIds ?? [];
         this.view = p?.view;
+        // 在消息真正开始处理时才记下已有内容（排队期间白板可能还在变）
+        this.guard = makeGuard(this.store, p?.bounds, this.focus, p?.view && this.store.get(p.view)?.subboard ? p.view : undefined);
         this.runLabel ??= firstLine(text, 30);
-        this.store.addChat({ role: "user", text, contextNodeIds: this.focus });
+        this.store.addChat({ role: "user", text, contextNodeIds: this.focus, ...(p?.bounds ? { bounds: p.bounds } : {}) });
         break;
       }
       case "message_update": {
@@ -531,7 +550,8 @@ export class TaskRunner {
     private sources?: SourceLibrary,
   ) {}
 
-  run(title: string, instructions: string, contextNodeIds: string[], view?: string): string {
+  /** limit：从对话派发时继承的改动范围 */
+  run(title: string, instructions: string, contextNodeIds: string[], view?: string, limit?: { bounds: AiBounds; roots: string[] }): string {
     const task: Task = {
       id: nanoid(6),
       title: title || firstLine(instructions, 24),
@@ -543,7 +563,7 @@ export class TaskRunner {
       createdAt: Date.now(),
     };
     this.store.upsertTask(task);
-    this.start(task, view).catch((err) => {
+    this.start(task, view, limit).catch((err) => {
       task.log += `\n\n[错误] ${err?.message ?? err}`;
       task.status = "error";
       this.store.upsertTask(task);
@@ -551,15 +571,18 @@ export class TaskRunner {
     return task.id;
   }
 
-  private async start(task: Task, view?: string) {
+  private async start(task: Task, view?: string, limit?: { bounds: AiBounds; roots: string[] }) {
     const anchor = task.contextNodeIds.find((id) => this.store.get(id)) ?? null;
     const scope = () => (view && this.store.get(view)?.subboard ? view : undefined);
-    const drafts = new DraftTracker(this.store, () => anchor, scope);
+    const g = limit && makeGuard(this.store, limit.bounds, limit.roots, scope());
+    const guard = () => g;
+    const drafts = new DraftTracker(this.store, () => anchor, scope, guard);
     const ctx: ToolContext = {
       store: this.store,
       by: `任务「${task.title}」`,
       defaultParent: () => anchor,
       view: scope,
+      guard,
       claimDraft: (id) => drafts.claim(id),
     };
     const session = await makeSession(() => TASK_PROMPT, ctx, this.sources);
@@ -606,7 +629,8 @@ export class TaskRunner {
       .map((n) => `<node id="${n!.id}" title="${n!.title}">\n${n!.md}\n</node>`)
       .join("\n");
     const sources = this.sources?.outline();
-    const prompt = `[任务] ${task.title}\n\n${task.instructions}${ctxText ? `\n\n[相关节点]\n${ctxText}` : ""}\n\n[白板索引]\n${this.store.outline()}${sources ? `\n\n[参考资料]\n${sources}` : ""}`;
+    const limitText = boundsBlock(g);
+    const prompt = `[任务] ${task.title}\n\n${task.instructions}${ctxText ? `\n\n[相关节点]\n${ctxText}` : ""}${limitText ? `\n\n${limitText}` : ""}\n\n[白板索引]\n${this.store.outline()}${sources ? `\n\n[参考资料]\n${sources}` : ""}`;
 
     await session.prompt(prompt);
     await session.agent.waitForIdle();

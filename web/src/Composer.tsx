@@ -3,6 +3,72 @@ import ReactMarkdown from "react-markdown";
 import type { ClientState } from "./client.ts";
 import { client } from "./client.ts";
 import { ui } from "./ui.ts";
+import type { AiReach } from "../../server/types.ts";
+
+const REACHES: { reach: AiReach; label: string; title: string }[] = [
+  { reach: "chat", label: "只聊", title: "只讨论，AI 不改白板" },
+  { reach: "subtree", label: "关注之下", title: "只在关注（选中）的节点下面改动，不新建主题；没有关注节点时按「本白板」" },
+  { reach: "board", label: "本白板", title: "只改动当前这一层白板，不碰其他白板" },
+  { reach: "all", label: "全部", title: "不限范围，可以跨白板整理" },
+];
+
+function load<T>(key: string, fallback: T, ok: (v: string) => boolean): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v !== null && ok(v) ? (v as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function save(key: string, v: string) {
+  try {
+    localStorage.setItem(key, v);
+  } catch {}
+}
+
+/** AI 能改动哪里：范围（默认跟随关注的节点）+ 保护已有内容 */
+function BoundsBar({ reach, effective, protect, hasFocus, onReach, onProtect }: {
+  reach: AiReach;
+  effective: AiReach;
+  protect: boolean;
+  hasFocus: boolean;
+  onReach: (r: AiReach) => void;
+  onProtect: (p: boolean) => void;
+}) {
+  return (
+    <div className="bounds-bar">
+      <div className="segmented" role="radiogroup" aria-label="AI 改动范围">
+        {REACHES.map((r) => {
+          const disabled = r.reach === "subtree" && !hasFocus;
+          return (
+            <button
+              key={r.reach}
+              role="radio"
+              aria-checked={effective === r.reach}
+              className={effective === r.reach ? "on" : ""}
+              disabled={disabled}
+              title={disabled ? "先选中节点" : r.title}
+              onClick={() => onReach(r.reach)}
+            >
+              {r.label}
+            </button>
+          );
+        })}
+      </div>
+      {reach === "subtree" && !hasFocus && <span className="muted">选中节点后只改它下面</span>}
+      <button
+        className={`protect ${protect ? "on" : ""}`}
+        disabled={effective === "chat"}
+        aria-pressed={protect}
+        title="开启后，已有的节点、关系、分组 AI 只能看不能改，只能在下面新增"
+        onClick={() => onProtect(!protect)}
+      >
+        {protect ? "🛡 保护已有" : "保护已有"}
+      </button>
+    </div>
+  );
+}
 
 interface Props {
   state: ClientState;
@@ -80,6 +146,10 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
     };
   }, []);
   const [pick, setPick] = useState(0);
+  const [reach, setReach] = useState<AiReach>(() => load("aiReach", "subtree", (v) => REACHES.some((r) => r.reach === v)));
+  const [protect, setProtect] = useState(() => load<string>("aiProtect", "0", () => true) === "1");
+  // 「关注之下」是默认档：没有关注节点时按本白板
+  const effective: AiReach = reach === "subtree" && !selected.length ? "board" : reach;
   // 输入 / 开头且还没输入空格时，列出可用技能
   const slash = /^\/(?:skill:)?([\w-]*)$/.exec(text);
   const matches = slash ? state.skills.filter((s) => s.name.includes(slash[1])) : [];
@@ -94,7 +164,7 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
   const send = (mode: "queue" | "steer") => {
     const value = text.trim();
     if (!value) return;
-    client.send({ type: "chat", text: value, mode, contextNodeIds: selected, view: client.state.view });
+    client.send({ type: "chat", text: value, mode, contextNodeIds: selected, view: client.state.view, bounds: { reach: effective, protect } });
     setText("");
     setHint(undefined);
     onClearSelection();
@@ -182,6 +252,20 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
           ))}
         </div>
       )}
+      <BoundsBar
+        reach={reach}
+        effective={effective}
+        protect={protect}
+        hasFocus={selected.length > 0}
+        onReach={(r) => {
+          setReach(r);
+          save("aiReach", r);
+        }}
+        onProtect={(p) => {
+          setProtect(p);
+          save("aiProtect", p ? "1" : "0");
+        }}
+      />
       <div className="composer-box">
         <textarea
           ref={ta}

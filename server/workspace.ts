@@ -6,6 +6,7 @@ import { BoardHistory } from "./history.ts";
 import { BoardStore } from "./store.ts";
 import type { ClientMsg, ServerMsg, WidgetWrite } from "./types.ts";
 import { applyWidgetWrite } from "./widgetWrite.ts";
+import { cleanBounds } from "./bounds.ts";
 import { resolveTemplate } from "./skills.ts";
 import { LEGACY_CONVERSATION, VersionTree } from "./versions.ts";
 
@@ -203,7 +204,7 @@ export class Workspace {
     }
     switch (msg.type) {
       case "chat":
-        if (msg.text.trim()) main.chat(msg.text.trim(), msg.mode, msg.contextNodeIds, msg.view ?? undefined);
+        if (msg.text.trim()) main.chat(msg.text.trim(), msg.mode, msg.contextNodeIds, msg.view ?? undefined, cleanBounds(msg.bounds));
         break;
       case "abort":
         main.abort();

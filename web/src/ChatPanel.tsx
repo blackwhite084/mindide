@@ -59,6 +59,8 @@ function ActivityRow({ a, live }: { a: Activity; live: boolean }) {
   );
 }
 
+const BOUNDS_LABEL = { chat: "只聊", subtree: "仅关注之下", board: "仅本白板", all: "不限范围" } as const;
+
 /**
  * 单条对话。memo：流式输出时只有最后一条在变，其余条目不重新解析 Markdown。
  * 只有用户消息需要 nodes（显示引用的节点标题）。
@@ -80,6 +82,12 @@ const Entry = memo(function Entry({ entry, nodes }: { entry: ChatEntry; nodes?: 
           </div>
         )}
         <div className="chat-bubble">{entry.text}</div>
+        {entry.bounds && (entry.bounds.reach !== "all" || entry.bounds.protect) && (
+          <div className="chat-bounds muted">
+            {BOUNDS_LABEL[entry.bounds.reach]}
+            {entry.bounds.protect && entry.bounds.reach !== "chat" ? " · 保护已有" : ""}
+          </div>
+        )}
       </div>
     );
   }

@@ -193,9 +193,23 @@ export interface ChatEntry {
   /** 推理模型的思考过程 */
   thinking?: string;
   contextNodeIds?: string[];
+  /** 用户消息：这条消息允许 AI 改动的范围 */
+  bounds?: AiBounds;
   activity?: Activity[];
   streaming?: boolean;
   at: number;
+}
+
+/**
+ * AI 能改动白板的哪里：chat 不改白板；subtree 只在关注节点的子树里；
+ * board 只在用户所在的这一层白板；all 不限
+ */
+export type AiReach = "chat" | "subtree" | "board" | "all";
+
+export interface AiBounds {
+  reach: AiReach;
+  /** 保护已有内容：这一轮之前就有的节点、关系、分组只读，只能在下面新增 */
+  protect: boolean;
 }
 
 export interface Board {
@@ -327,7 +341,8 @@ export type ServerMsg =
 // ---------- 客户端 → 服务端 ----------
 export type ClientMsg =
   /** view：用户当前所在的子白板（null 为主白板） */
-  | { type: "chat"; text: string; mode: "queue" | "steer"; contextNodeIds: string[]; view?: string | null }
+  /** bounds：这条消息允许 AI 改动的范围，省略为不限 */
+  | { type: "chat"; text: string; mode: "queue" | "steer"; contextNodeIds: string[]; view?: string | null; bounds?: AiBounds }
   | { type: "abort" }
   | { type: "queue:clear" }
   /** 回答 ask_user 的提问（id 是工具调用 id）；answers 为 null 表示跳过 */

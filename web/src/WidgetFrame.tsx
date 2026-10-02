@@ -415,6 +415,8 @@ export function WidgetFrame({ node, active, runKey, preview }: { node: BoardNode
                   text: `组件「${node.title}」运行报错，请修复：\n${error}`,
                   mode: "queue",
                   contextNodeIds: [node.id],
+                  // 只修这个组件
+                  bounds: { reach: "subtree", protect: false },
                 })
               }
             >

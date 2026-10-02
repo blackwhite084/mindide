@@ -1,4 +1,5 @@
 import type { BoardStore } from "./store.ts";
+import type { Guard } from "./bounds.ts";
 
 interface Draft {
   nodeId: string;
@@ -15,31 +16,40 @@ const THROTTLE_MS = 90;
  */
 export class DraftTracker {
   private drafts = new Map<string, Draft>();
+  /** 越界的工具调用：不放草稿，等工具执行时报错 */
+  private rejected = new Set<string>();
 
   constructor(
     private store: BoardStore,
     private defaultParent: () => string | null,
     /** 用户所在的子白板：没有默认父节点时新主题放在这里 */
     private view?: () => string | undefined,
+    private guard?: () => Guard | undefined,
   ) {}
 
   /** 处理流式中的工具调用（partial.content 里的 toolCall） */
   update(toolCall: { id: string; name: string; arguments?: any }, final = false) {
     const widget = toolCall.name === "canvas_create_widget";
     if (toolCall.name !== "canvas_create_node" && !widget) return;
+    if (this.rejected.has(toolCall.id)) return;
     const raw = toolCall.arguments ?? {};
     // 组件的代码放在 md 里
     const args = widget ? { ...raw, md: raw.code } : raw;
     const existing = this.drafts.get(toolCall.id);
     if (!existing) {
       if (!args.title) return;
+      const place = this.placement(this.parentOf(args.parentId, final));
+      if (!this.allowed(place.parentId ?? null, place.scope)) {
+        this.rejected.add(toolCall.id);
+        return;
+      }
       const node = this.store.createNode({
         draft: true,
         kind: widget ? "widget" : "note",
         title: String(args.title),
         summary: String(args.summary ?? ""),
         md: String(args.md ?? ""),
-        ...this.placement(this.parentOf(args.parentId, final)),
+        ...place,
       });
       this.drafts.set(toolCall.id, { nodeId: node.id, lastEmit: Date.now() });
       return;
@@ -54,7 +64,15 @@ export class DraftTracker {
         if (typeof args[k] === "string" && args[k] !== node[k]) patch[k] = args[k];
       }
       const parentId = args.parentId !== undefined ? this.parentOf(args.parentId, final) : undefined;
-      if (parentId !== undefined && parentId !== node.parentId) patch.parentId = parentId;
+      if (parentId !== undefined && parentId !== node.parentId) {
+        if (!this.allowed(parentId, parentId ? undefined : this.placement(null).scope)) {
+          this.store.deleteNode(node.id);
+          this.drafts.delete(toolCall.id);
+          this.rejected.add(toolCall.id);
+          return;
+        }
+        patch.parentId = parentId;
+      }
       if (Object.keys(patch).length) this.store.updateNode(node.id, patch);
     };
     clearTimeout(existing.pending);
@@ -78,10 +96,20 @@ export class DraftTracker {
       if (this.store.get(d.nodeId)?.draft) this.store.deleteNode(d.nodeId);
     }
     this.drafts.clear();
+    this.rejected.clear();
+  }
+
+  private allowed(parentId: string | null, scope: string | undefined) {
+    try {
+      this.guard?.()?.create(parentId, scope);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** 省略 parentId 时挂在默认父节点下；新主题放进默认父节点所在的分组和白板（没有则是用户所在的白板） */
-  private placement(parentId: string | null | undefined) {
+  private placement(parentId: string | null | undefined): { parentId: string | null; groupId?: string; scope?: string } {
     const fallback = this.defaultParent();
     if (parentId === undefined && fallback) return { parentId: fallback };
     if (parentId == null) {

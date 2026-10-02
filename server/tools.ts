@@ -4,6 +4,7 @@ import { firstLine, type BoardStore } from "./store.ts";
 import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
 import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
 import { resolveProps } from "./widgetTemplates.ts";
+import type { Guard } from "./bounds.ts";
 
 export interface ToolContext {
   store: BoardStore;
@@ -18,6 +19,8 @@ export interface ToolContext {
   claimDraft?: (toolCallId: string) => string | undefined;
   /** 允许使用技能（use_skill） */
   skills?: boolean;
+  /** 当前这条消息的改动范围；没有时不限 */
+  guard?: () => Guard | undefined;
 }
 
 const result = (s: string, nodeId?: string) => ({
@@ -65,6 +68,19 @@ function topicPlace(ctx: ToolContext, parent: string | null) {
   if (parent) return {};
   const focus = ctx.defaultParent();
   return focus ? { groupId: ctx.store.groupOf(focus), scope: ctx.store.scopeOf(focus) } : { scope: ctx.view?.() };
+}
+
+/** 新建前检查范围；越界时连同已经放上白板的草稿一起撤掉 */
+function checkCreate(ctx: ToolContext, toolCallId: string, parent: string | null) {
+  const g = ctx.guard?.();
+  if (!g) return;
+  try {
+    g.create(parent, parent ? undefined : topicPlace(ctx, null).scope);
+  } catch (e) {
+    const draft = ctx.claimDraft?.(toolCallId);
+    if (draft) ctx.store.deleteNode(draft);
+    throw e;
+  }
 }
 
 /** 子白板的入口卡片 */
@@ -177,6 +193,7 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     execute: async (toolCallId, { title, summary, md, parentId, tags, side, ordered }) => {
       const parent = parentOf(ctx, parentId);
+      checkCreate(ctx, toolCallId, parent);
       const draftId = ctx.claimDraft?.(toolCallId);
       if (draftId) {
         ctx.store.updateNode(draftId, { title, summary, md, parentId: parent, draft: false, ...(tags ? { tags } : {}), ...(side ? { side } : {}), ...(ordered ? { ordered } : {}) });
@@ -201,6 +218,7 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     execute: async (toolCallId, { title, summary, code, parentId }) => {
       const parent = parentOf(ctx, parentId);
+      checkCreate(ctx, toolCallId, parent);
       const init = { kind: "widget" as const, title, summary, md: code, parentId: parent, open: true };
       const draftId = ctx.claimDraft?.(toolCallId);
       let id: string;
@@ -226,9 +244,10 @@ export function createCanvasTools(ctx: ToolContext) {
       title: Type.Optional(Type.String({ description: "简短标题，≤ 16 字；省略时用模板名称" })),
       summary: Type.Optional(Type.String({ description: "一句话说明，≤ 40 字" })),
     }),
-    execute: async (_id, { parentId, template, props, title, summary }) => {
+    execute: async (toolCallId, { parentId, template, props, title, summary }) => {
       const { template: t, props: resolved } = resolveTemplate(template, props);
       const parent = parentOf(ctx, parentId);
+      checkCreate(ctx, toolCallId, parent);
       const node = ctx.store.createNode(
         {
           kind: "widget",
@@ -291,6 +310,7 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state, eject }) => {
       const node = must(ctx, id);
+      ctx.guard?.()?.touch(node.id);
       if (state && node.kind !== "widget") throw new Error(`节点 ${node.id} 不是组件，没有 state`);
       const template = isTemplate(node);
       if (eject && !template) throw new Error(`节点 ${node.id} 不是模板组件，不需要 eject`);
@@ -360,6 +380,7 @@ export function createCanvasTools(ctx: ToolContext) {
       if (target && ctx.store.scopeOf(target) !== ctx.store.scopeOf(node.id) && ctx.store.isInside(target, node.id)) {
         throw new Error("不能挂进自己这个子白板里面");
       }
+      ctx.guard?.()?.move(node.id, target);
       ctx.store.updateNode(node.id, { parentId: target, ...(side ? { side } : {}) });
       return result(`已移动节点 ${node.id}`, node.id);
     },
@@ -379,6 +400,7 @@ export function createCanvasTools(ctx: ToolContext) {
       const resolved = ids.map((i) => must(ctx, i).id);
       const bad = resolved.find((i) => ctx.store.get(i)?.parentId !== node.id);
       if (bad) throw new Error(`节点 ${bad} 不是 ${node.id} 的子节点`);
+      for (const c of ctx.store.children(node.id)) ctx.guard?.()?.touch(c.id);
       const order = ctx.store.reorderChildren(node.id, resolved) ?? [];
       return result(`已调整顺序：${order.map((c) => c.id).join(" → ")}`, node.id);
     },
@@ -391,6 +413,7 @@ export function createCanvasTools(ctx: ToolContext) {
     parameters: Type.Object({ id: Type.String() }),
     execute: async (_id, { id }) => {
       const node = must(ctx, id);
+      ctx.guard?.()?.touch(node.id);
       ctx.store.deleteNode(node.id);
       return result(`已删除「${node.title || firstLine(node.md)}」`);
     },
@@ -411,6 +434,7 @@ export function createCanvasTools(ctx: ToolContext) {
     execute: async (_id, { source, target, label, bidirectional, reverseLabel }) => {
       const s = must(ctx, source).id;
       const t = must(ctx, target).id;
+      ctx.guard?.()?.link(s, t);
       const dir = bidirectional || reverseLabel ? "both" : "forward";
       ctx.store.addEdge(s, t, { dir, label, reverseLabel });
       return result("已建立关系", t);
@@ -425,6 +449,7 @@ export function createCanvasTools(ctx: ToolContext) {
     execute: async (_id, { source, target }) => {
       const e = ctx.store.findEdge(must(ctx, source).id, must(ctx, target).id);
       if (!e) throw new Error("两者之间没有关系线");
+      ctx.guard?.()?.unlink(e.id, e.source, e.target);
       ctx.store.deleteEdge(e.id);
       return result("已删除关系");
     },
@@ -445,6 +470,11 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     execute: async (_id, { groupId, title, ids, fold }) => {
       const nodeIds = (ids ?? []).map((id) => must(ctx, id).id);
+      const guard = ctx.guard?.();
+      if (guard) {
+        guard.layout("动分组", groupId ? mustGroup(ctx, groupId).id : undefined);
+        for (const id of nodeIds) guard.touch(id);
+      }
       if (!groupId) {
         if (!title) throw new Error("新建分组需要 title");
         const g = ctx.store.createGroup({ title, nodeIds, scope: ctx.view?.() });
@@ -467,6 +497,11 @@ export function createCanvasTools(ctx: ToolContext) {
       groupId: Type.Optional(Type.String({ description: "要解散的分组 id" })),
     }),
     execute: async (_id, { ids, groupId }) => {
+      const g = ctx.guard?.();
+      if (g) {
+        g.layout("动分组", ids?.length || !groupId ? undefined : mustGroup(ctx, groupId).id);
+        for (const id of ids ?? []) g.touch(must(ctx, id).id);
+      }
       if (ids?.length) {
         for (const id of ids) ctx.store.moveToGroup(must(ctx, id).id, null);
         return result(`已移出 ${ids.length} 个节点`);
@@ -495,6 +530,12 @@ export function createCanvasTools(ctx: ToolContext) {
       dissolve: Type.Optional(Type.Boolean({ description: "解散 boardId 这个子白板" })),
     }),
     execute: async (_id, { id, ids, title, boardId, dissolve }) => {
+      const g = ctx.guard?.();
+      if (g) {
+        if (dissolve || boardId) g.crossBoard();
+        g.layout("动子白板");
+        for (const i of [...(ids ?? []), ...(id ? [id] : [])]) g.touch(must(ctx, i).id);
+      }
       if (dissolve) {
         if (!boardId) throw new Error("解散需要 boardId");
         const b = mustBoard(ctx, boardId);
@@ -545,6 +586,7 @@ export function createCanvasTools(ctx: ToolContext) {
           contextNodeIds: Type.Optional(Type.Array(Type.String(), { description: "相关节点；新内容默认挂在第一个节点下" })),
         }),
         execute: async (_id, { title, instructions, contextNodeIds }) => {
+          ctx.guard?.()?.dispatch();
           const ids = (contextNodeIds ?? []).map((id) => must(ctx, id).id);
           const taskId = dispatch(title, instructions, ids);
           return result(`已派发任务 ${taskId}，结果会自动出现在白板上`);
