@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "reac
 import type { BoardNode, WidgetPreview, WidgetWrite } from "../../server/types.ts";
 import { cleanDigest, cleanState, runHash, STATE_MAX } from "../../server/widget.ts";
 import { client } from "./client.ts";
+import { ui } from "./ui.ts";
 
 /**
  * 组件节点的运行环境：sandbox 只给 allow-scripts（没有 allow-same-origin），代码碰不到主页面、cookie 和 WebSocket；
@@ -56,6 +57,8 @@ body { padding: 2px; overflow-x: hidden; }
     updateNode: (id, patch) => call(Object.assign({}, patch, { op: "update", target: id })),
     createNode: (init) => call(Object.assign({}, init, { op: "create" })),
     deleteNode: (id) => call({ op: "delete", target: id }),
+    // 在白板上定位并选中一个节点（只是跳转，不改任何东西）
+    focusNode(id) { post({ type: "focus", id: String(id) }); },
   };
   addEventListener("message", (e) => {
     if (e.source !== parent || !e.data || !e.data.__minder) return;
@@ -105,7 +108,7 @@ function useBoardData(self: BoardNode) {
       props: self.widget?.props ?? {},
       nodes: [...nodes.values()]
         .filter((n) => !n.draft)
-        .map(({ id, title, summary, md, parentId, kind, tags }) => ({
+        .map(({ id, title, summary, md, parentId, kind, tags, seq, createdAt }) => ({
           id,
           title,
           summary,
@@ -113,6 +116,8 @@ function useBoardData(self: BoardNode) {
           parentId,
           kind,
           tags: tags ?? [],
+          seq,
+          createdAt,
         })),
       edges: [...edges.values()].map(({ source, target, dir, label, reverseLabel }) => ({ source, target, dir, label, reverseLabel })),
     }),
@@ -120,12 +125,12 @@ function useBoardData(self: BoardNode) {
   );
 }
 
-type FrameNode = { id: string; title: string; summary: string; md: string; parentId: string | null; kind: string; tags: string[] };
+type FrameNode = { id: string; title: string; summary: string; md: string; parentId: string | null; kind: string; tags: string[]; seq?: number; createdAt?: number };
 
 /** 预览（技能面板里）：用清单里的样例子节点代替白板，组件的写操作只改这份本地数据 */
 function usePreviewData(self: BoardNode, preview: WidgetPreview | undefined) {
   const [kids, setKids] = useState<FrameNode[]>(() =>
-    (preview?.children ?? []).map((c, i) => ({ id: `sample-${i}`, title: c.title, summary: c.summary ?? "", md: "", parentId: self.id, kind: "note", tags: c.tags ?? [] })),
+    (preview?.children ?? []).map((c, i) => ({ id: `sample-${i}`, title: c.title, summary: c.summary ?? "", md: c.md ?? "", parentId: self.id, kind: "note", tags: c.tags ?? [], createdAt: i })),
   );
   const seq = useRef(0);
   const data = useMemo(
@@ -140,7 +145,7 @@ function usePreviewData(self: BoardNode, preview: WidgetPreview | undefined) {
   const write = async (w: WidgetWrite): Promise<string | undefined> => {
     if (w.op === "create") {
       const id = `new-${++seq.current}`;
-      setKids((k) => [...k, { id, title: w.title, summary: w.summary ?? "", md: w.md ?? "", parentId: w.parentId ?? self.id, kind: "note", tags: w.tags ?? [] }]);
+      setKids((k) => [...k, { id, title: w.title, summary: w.summary ?? "", md: w.md ?? "", parentId: w.parentId ?? self.id, kind: "note", tags: w.tags ?? [], createdAt: Date.now() }]);
       return id;
     }
     if (w.op === "delete") {
@@ -342,6 +347,11 @@ export function WidgetFrame({ node, active, runKey, preview }: { node: BoardNode
           (result) => reply({ ok: true, result }),
           (err: Error) => reply({ ok: false, error: err.message }),
         );
+        return;
+      }
+      if (m.type === "focus" && typeof m.id === "string") {
+        // 预览里的样例节点不在白板上
+        if (!preview && client.state.nodes.has(m.id)) ui.focusNode(m.id);
         return;
       }
       if (m.type === "resize" && typeof m.h === "number") {

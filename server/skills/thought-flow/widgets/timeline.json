@@ -1,0 +1,17 @@
+{
+  "title": "思路时间线",
+  "description": "把本组件的子节点按先后顺序画成一条思路时间线：类型标签（start 起点 / step 推进 / question 疑问 / pivot 转折 / dropped 放弃 / decision 结论 / open 待定）决定样式，子节点连出去的关系线显示成可以点击跳转的链接，点步骤可以展开正文",
+  "permissions": [],
+  "fold": true,
+  "preview": {
+    "children": [
+      { "title": "想做一个读书笔记工具", "summary": "现有工具记了就忘，不会再回顾", "tags": ["start"] },
+      { "title": "先做间隔重复提醒", "summary": "借鉴背单词软件，按遗忘曲线推送", "tags": ["step"] },
+      { "title": "提醒会不会太打扰？", "summary": "试用的朋友两天就关掉了通知", "tags": ["question"] },
+      { "title": "放弃推送式提醒", "summary": "打扰成本高于回顾的价值", "tags": ["dropped"] },
+      { "title": "改为写作时自动关联旧笔记", "summary": "在用户本来就要写东西的时候回顾", "md": "写新笔记时，在侧边显示语义相近的旧笔记，用户可以一键引用。\n\n这样回顾发生在有需要的时候，而不是被动推送。", "tags": ["pivot"] },
+      { "title": "先做浏览器插件版", "summary": "验证「写作时关联」是否真的有用", "tags": ["decision"] },
+      { "title": "关联的准确度怎么评估", "tags": ["open"] }
+    ]
+  }
+}

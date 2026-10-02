@@ -3,6 +3,7 @@ import type {
   BoardMeta,
   ModelInfo,
   SkillInfo,
+  CommandInfo,
   Source,
   ThinkingLevel,
   BoardEdge,
@@ -42,6 +43,7 @@ export interface ClientState {
   boards: BoardMeta[];
   board: string;
   skills: SkillInfo[];
+  commands: CommandInfo[];
   /** 正在看的子白板（入口节点 id），null 为主白板；只在本地，按白板记住 */
   view: string | null;
   /** 按标签筛选（只在本地）：不匹配的节点变淡 */
@@ -77,6 +79,7 @@ class Client {
     boards: [],
     board: "",
     skills: [],
+    commands: [],
     tagFilter: null,
     view: null,
     models: [],
@@ -165,6 +168,9 @@ class Client {
         break;
       case "skills":
         this.set({ skills: msg.skills });
+        break;
+      case "commands":
+        this.set({ commands: msg.commands });
         break;
       case "models":
         this.set({ models: msg.models, model: msg.current, thinking: msg.thinking });

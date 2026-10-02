@@ -11,6 +11,7 @@ import { isSupported } from "./sources.ts";
 import { listModels } from "./agents.ts";
 import { allTemplates, findTemplate, listSkills, setSkillEnabled, skillDetails } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
+import { commandDetails, CUSTOM_COMMANDS, listCommands, setCommandEnabled } from "./commands.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
 import type { ClientMsg, ServerMsg, WidgetTemplateInfo } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
@@ -92,6 +93,9 @@ app.get<{ Querystring: { path?: string } }>("/api/fs/dirs", async (req, reply) =
 /** 技能面板：所有技能（包括禁用的）的正文、模板和上下文占用 */
 app.get("/api/skills", async () => skillDetails());
 
+/** 命令面板：所有命令（包括禁用的）的正文和用到的组件 */
+app.get("/api/commands", async () => ({ customDir: CUSTOM_COMMANDS, commands: commandDetails() }));
+
 /** 所有组件模板（前端插入表单用，不含代码） */
 app.get("/api/widgets", async () =>
   allTemplates().map(({ ref, title, description, props, permissions }): WidgetTemplateInfo => ({ ref, title, description, props, permissions })),
@@ -130,6 +134,7 @@ app.get("/ws", { websocket: true }, async (socket) => {
     send(boardsMsg(boards.current));
     send(await modelsMsg());
     send({ type: "skills", skills: listSkills() });
+    send({ type: "commands", commands: listCommands() });
     send({ type: "recentDirs", dirs: settings.recentDirs });
     await attach(boards.current);
   })();
@@ -202,6 +207,11 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
       setSkillEnabled(msg.name, msg.enabled);
       for (const w of boards.workspaces()) w.main.refreshSystemPrompt();
       broadcast({ type: "skills", skills: listSkills() });
+      return;
+    case "commands:toggle":
+      // 命令不进 system prompt，切换后不用重建
+      setCommandEnabled(msg.name, msg.enabled);
+      broadcast({ type: "commands", commands: listCommands() });
       return;
     case "model:set":
       if (!models.some((m) => m.key === msg.key)) return;

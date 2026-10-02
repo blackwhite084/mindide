@@ -19,6 +19,7 @@ import type { SourceLibrary } from "./sources.ts";
 import type { Activity, AiBounds, BoardNode, ModelInfo, Task, ThinkingLevel } from "./types.ts";
 import { WEB_TOOLS } from "./web.ts";
 import { findSkill, skillBlock, skillsPrompt, parseSkillCommand } from "./skills.ts";
+import { commandBlock, parseCommand } from "./commands.ts";
 
 const CANVAS_RULES = `白板是一棵（或几棵）思维树，面向内容而不是对话：
 - 一个节点只讲一个要点：标题 ≤ 16 字，summary 是一句话要点（≤ 40 字），md 是可展开的细节。
@@ -346,7 +347,22 @@ export class MainAgent {
       this.store.emit({ type: "error", message: `技能 ${cmd.name} 不存在` });
       return;
     }
-    const prompt = this.composePrompt(text, contextNodeIds, view, bounds, skill ? skillBlock(skill) : undefined, cmd?.args);
+    const command = cmd ? null : parseCommand(text);
+    if (command && "disabled" in command) {
+      this.store.emit({ type: "error", message: `命令 /${command.disabled} 已禁用，在「技能」面板的「命令」页启用` });
+      return;
+    }
+    const instruction = skill
+      ? { heading: "用户指定的技能", block: skillBlock(skill), args: cmd!.args, empty: "（按技能开始）" }
+      : command
+        ? {
+            heading: "用户执行的命令",
+            block: `用户执行了命令 /${command.command.name}，严格按下面的要求做：\n${commandBlock(command.command, command.args)}`,
+            args: command.args,
+            empty: "（按命令开始）",
+          }
+        : undefined;
+    const prompt = this.composePrompt(text, contextNodeIds, view, bounds, instruction);
     this.pending.set(prompt, { text, contextNodeIds, view, bounds });
     if (this.session.isStreaming && this.aiEntry) skipAsks(this.store, this.store.getChat(this.aiEntry)?.activity);
     const run = this.session.isStreaming
@@ -355,7 +371,14 @@ export class MainAgent {
     run.catch((err) => this.store.emit({ type: "error", message: String(err?.message ?? err) }));
   }
 
-  private composePrompt(text: string, contextNodeIds: string[], view?: string, bounds?: AiBounds, skill?: string, skillArgs?: string) {
+  /** instruction：用户用 /skill:名字 或 /命令 指定的一段提示词，以及后面附带的话 */
+  private composePrompt(
+    text: string,
+    contextNodeIds: string[],
+    view?: string,
+    bounds?: AiBounds,
+    instruction?: { heading: string; block: string; args: string; empty: string },
+  ) {
     const parts = [`[白板索引]\n${this.store.outline()}`];
     const entry = view ? this.store.get(view) : undefined;
     if (entry?.subboard) {
@@ -366,7 +389,7 @@ export class MainAgent {
     }
     const scope = boundsBlock(makeGuard(this.store, bounds, contextNodeIds, entry?.subboard ? entry.id : undefined));
     if (scope) parts.push(scope);
-    if (skill) parts.push(`[用户指定的技能]\n${skill}`);
+    if (instruction) parts.push(`[${instruction.heading}]\n${instruction.block}`);
     const sources = this.sources?.outline();
     if (sources) parts.push(`[参考资料]\n${sources}`);
     const selected = contextNodeIds.map((id) => this.store.get(id)).filter(Boolean) as BoardNode[];
@@ -384,7 +407,7 @@ export class MainAgent {
             .join("\n"),
       );
     }
-    parts.push(`[用户消息]\n${skill ? skillArgs || "（按技能开始）" : text}`);
+    parts.push(`[用户消息]\n${instruction ? instruction.args || instruction.empty : text}`);
     return parts.join("\n\n");
   }
 

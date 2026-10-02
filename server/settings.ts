@@ -12,6 +12,8 @@ export interface Settings {
   recentDirs: RecentDir[];
   /** 禁用的技能名 */
   disabledSkills: string[];
+  /** 禁用的命令名 */
+  disabledCommands: string[];
 }
 
 export interface RecentDir {
@@ -22,7 +24,7 @@ export interface RecentDir {
 
 const FILE = join(DATA_DIR, "settings.json");
 
-export const settings: Settings = { thinking: "low", recentDirs: [], disabledSkills: [] };
+export const settings: Settings = { thinking: "low", recentDirs: [], disabledSkills: [], disabledCommands: [] };
 
 if (existsSync(FILE)) Object.assign(settings, JSON.parse(readFileSync(FILE, "utf8")));
 

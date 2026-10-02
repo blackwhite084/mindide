@@ -104,8 +104,8 @@ function Shell() {
           <button className="ghost" title="搜索节点" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}>
             搜索 <span className="kbd">⌘K</span>
           </button>
-          <button className="ghost" title="查看、启用或禁用技能和它们自带的组件" onClick={() => setSkillsOpen(true)}>
-            技能
+          <button className="ghost" title="查看、启用或禁用技能（和它们自带的组件）与命令" onClick={() => setSkillsOpen(true)}>
+            技能 · 命令
           </button>
           <FileMenu selected={selected} />
           <button className="ghost" onClick={() => setPanel(!panel)}>

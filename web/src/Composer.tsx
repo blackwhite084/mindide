@@ -70,6 +70,14 @@ function BoundsBar({ reach, effective, protect, hasFocus, onReach, onProtect }: 
   );
 }
 
+/** 斜杠菜单里的一项：命令或技能 */
+interface SlashItem {
+  insert: string;
+  label: string;
+  kind: "命令" | "技能";
+  description: string;
+}
+
 interface Props {
   state: ClientState;
   selected: string[];
@@ -150,11 +158,19 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
   const [protect, setProtect] = useState(() => load<string>("aiProtect", "0", () => true) === "1");
   // 「关注之下」是默认档：没有关注节点时按本白板
   const effective: AiReach = reach === "subtree" && !selected.length ? "board" : reach;
-  // 输入 / 开头且还没输入空格时，列出可用技能
-  const slash = /^\/(?:skill:)?([\w-]*)$/.exec(text);
-  const matches = slash ? state.skills.filter((s) => s.name.includes(slash[1])) : [];
-  const choose = (name: string) => {
-    setText(`/skill:${name} `);
+  // 输入 / 开头且还没输入空格时，列出可用的命令和技能；/skill: 开头只列技能
+  const slash = /^\/(skill:)?([\w-]*)$/.exec(text);
+  const matches: SlashItem[] = slash
+    ? [
+        ...(slash[1] ? [] : state.commands.filter((c) => c.name.includes(slash[2])).map((c) => ({ insert: `/${c.name} `, label: `/${c.name}`, kind: "命令" as const, ...c }))),
+        ...state.skills.filter((s) => s.name.includes(slash[2])).map((s) => ({ insert: `/skill:${s.name} `, label: `/skill:${s.name}`, kind: "技能" as const, ...s })),
+      ]
+    : [];
+  // 选好命令后在输入框下面提示可以补充什么
+  const typed = /^\/([\w-]+)\s/.exec(text);
+  const argHint = typed && state.commands.find((c) => c.name === typed[1])?.argumentHint;
+  const choose = (item: SlashItem) => {
+    setText(item.insert);
     setPick(0);
     ta.current?.focus();
   };
@@ -182,7 +198,7 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
         e.preventDefault();
-        choose(matches[Math.min(pick, matches.length - 1)].name);
+        choose(matches[Math.min(pick, matches.length - 1)]);
         return;
       }
       if (e.key === "Escape") {
@@ -239,19 +255,21 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
         <div className="skill-menu">
           {matches.map((s, i) => (
             <div
-              key={s.name}
+              key={s.label}
               className={`skill-item ${i === Math.min(pick, matches.length - 1) ? "active" : ""}`}
               onMouseDown={(e) => {
                 e.preventDefault();
-                choose(s.name);
+                choose(s);
               }}
             >
-              <span className="skill-name">/skill:{s.name}</span>
+              <span className="skill-kind">{s.kind}</span>
+              <span className="skill-name">{s.label}</span>
               <span className="muted">{s.description}</span>
             </div>
           ))}
         </div>
       )}
+      {argHint && !matches.length && <div className="arg-hint muted">{argHint}</div>}
       <BoundsBar
         reach={reach}
         effective={effective}

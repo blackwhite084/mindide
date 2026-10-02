@@ -1,0 +1,147 @@
+<style>
+  .flow { position: relative; padding: 2px 0 2px 2px; }
+  .step { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; }
+  .rail { position: relative; display: flex; justify-content: center; }
+  .rail::before { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: #3a414c; }
+  .step:first-child .rail::before { top: 12px; }
+  .step:last-child .rail::before { bottom: calc(100% - 12px); }
+  .dot { position: relative; z-index: 1; margin-top: 5px; width: 12px; height: 12px; border-radius: 50%; box-sizing: border-box; border: 2px solid var(--c); background: #1b1f25; }
+  .step.start .dot, .step.decision .dot { background: var(--c); }
+  .step.pivot .dot { border-radius: 2px; transform: rotate(45deg); width: 11px; height: 11px; }
+  .step.dropped .dot { border-style: dashed; }
+  .body { min-width: 0; padding: 2px 0 12px; }
+  .head { display: flex; align-items: baseline; gap: 6px; cursor: pointer; user-select: none; }
+  .kind { flex: none; font-size: 10.5px; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); border-radius: 4px; padding: 0 4px; line-height: 1.5; }
+  .title { font-weight: 600; font-size: 13px; line-height: 1.45; word-break: break-word; }
+  .step.dropped .title { color: #8b939e; text-decoration: line-through; text-decoration-color: #5c6470; }
+  .more { color: #5c6470; font-size: 10px; flex: none; }
+  .summary { color: #8b939e; font-size: 12px; margin-top: 1px; line-height: 1.5; }
+  .md { margin-top: 5px; padding: 6px 8px; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; background: rgba(255, 255, 255, 0.03); border-left: 2px solid #3a414c; border-radius: 0 4px 4px 0; }
+  .links { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .link { font-size: 11px; color: #7dcfff; background: rgba(125, 207, 255, 0.08); border-radius: 4px; padding: 1px 6px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .link:hover { background: rgba(125, 207, 255, 0.18); }
+  .link .rel { color: #8b939e; margin-right: 3px; }
+  .subs { color: #8b939e; font-size: 11px; margin-top: 3px; }
+  .subs::before { content: "↳ "; }
+  .tags { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .tag { font-size: 10.5px; color: #8b939e; }
+  .hint { color: #8b939e; font-size: 12px; padding: 4px 2px; }
+</style>
+<div id="root"></div>
+<script>
+  /** 类型标签 → 显示名和颜色；没有类型标签的按「推进」 */
+  const KINDS = {
+    start: { label: "起点", color: "#7aa2f7" },
+    step: { label: "推进", color: "#8b939e" },
+    question: { label: "疑问", color: "#e0af68" },
+    pivot: { label: "转折", color: "#bb9af7" },
+    dropped: { label: "放弃", color: "#f7768e" },
+    decision: { label: "结论", color: "#9ece6a" },
+    open: { label: "待定", color: "#ff9e64" },
+  };
+  const root = document.getElementById("root");
+  /** 展开了正文的步骤（只在本地，不用保存） */
+  const opened = new Set();
+  let lastDigest = null;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  const byOrder = (a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || (a.createdAt ?? 0) - (b.createdAt ?? 0);
+  const kindOf = (n) => Object.keys(KINDS).find((k) => n.tags.includes(k)) || "step";
+
+  /** 这一步连出去的关系线：对面的节点和关系文字 */
+  function linksOf(n, data) {
+    const out = [];
+    for (const e of data.edges) {
+      const mine = e.source === n.id;
+      if (!mine && e.target !== n.id) continue;
+      const other = minder.node(mine ? e.target : e.source);
+      if (!other || other.id === data.self.id) continue;
+      out.push({ node: other, rel: (mine ? e.label : e.reverseLabel || e.label) || "" });
+    }
+    return out;
+  }
+
+  function render(data) {
+    const steps = minder.children().slice().sort(byOrder);
+    root.textContent = "";
+    if (!steps.length) {
+      root.appendChild(el("div", "hint", "还没有步骤：思路的每一步是这个组件的子节点"));
+      digest("还没有步骤");
+      return;
+    }
+    const flow = el("div", "flow");
+    for (const n of steps) flow.appendChild(step(n, data));
+    root.appendChild(flow);
+
+    const ends = steps.filter((n) => kindOf(n) === "decision").map((n) => n.title);
+    const pivots = steps.filter((n) => kindOf(n) === "pivot").length;
+    const open = steps.filter((n) => kindOf(n) === "open").length;
+    digest(
+      [`${steps.length} 步`, pivots && `${pivots} 次转折`, open && `${open} 项待定`, ends.length && `结论：${ends.join("；")}`].filter(Boolean).join(" · "),
+    );
+  }
+
+  function digest(text) {
+    if (text === lastDigest) return;
+    lastDigest = text;
+    minder.setDigest(text);
+  }
+
+  function step(n, data) {
+    const kind = kindOf(n);
+    const k = KINDS[kind];
+    const row = el("div", "step " + kind);
+    row.style.setProperty("--c", k.color);
+    const rail = el("div", "rail");
+    rail.appendChild(el("span", "dot"));
+    row.appendChild(rail);
+
+    const body = el("div", "body");
+    const head = el("div", "head");
+    head.appendChild(el("span", "kind", k.label));
+    head.appendChild(el("span", "title", n.title || "（无标题）"));
+    const hasMd = !!n.md.trim();
+    if (hasMd) head.appendChild(el("span", "more", opened.has(n.id) ? "▾" : "▸"));
+    head.title = hasMd ? "点击展开 / 收起正文" : "";
+    head.onclick = () => {
+      if (!hasMd) return;
+      opened.has(n.id) ? opened.delete(n.id) : opened.add(n.id);
+      render(minder.data);
+    };
+    body.appendChild(head);
+    if (n.summary) body.appendChild(el("div", "summary", n.summary));
+    if (hasMd && opened.has(n.id)) body.appendChild(el("div", "md", n.md.trim()));
+
+    const links = linksOf(n, data);
+    if (links.length) {
+      const box = el("div", "links");
+      for (const l of links) {
+        const a = el("span", "link");
+        if (l.rel) a.appendChild(el("span", "rel", l.rel));
+        a.appendChild(document.createTextNode(l.node.title || "（无标题）"));
+        a.title = "跳到「" + (l.node.title || "无标题") + "」";
+        a.onclick = () => minder.focusNode(l.node.id);
+        box.appendChild(a);
+      }
+      body.appendChild(box);
+    }
+    const subs = minder.children(n.id).length;
+    if (subs) body.appendChild(el("div", "subs", `${subs} 个分支`));
+    const extra = n.tags.filter((t) => !(t in KINDS));
+    if (extra.length) {
+      const tags = el("div", "tags");
+      for (const t of extra) tags.appendChild(el("span", "tag", "#" + t));
+      body.appendChild(tags);
+    }
+    row.appendChild(body);
+    return row;
+  }
+
+  minder.onData(render);
+</script>

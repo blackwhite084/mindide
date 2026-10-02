@@ -118,7 +118,7 @@ export interface WidgetTemplateInfo {
 
 /** 模板清单里的预览样例：组件的子节点和状态 */
 export interface WidgetPreview {
-  children?: { title: string; summary?: string; tags?: string[] }[];
+  children?: { title: string; summary?: string; md?: string; tags?: string[] }[];
   state?: Record<string, unknown>;
 }
 
@@ -292,6 +292,27 @@ export interface SkillInfo {
   description: string;
 }
 
+/** 命令：用户输入 /name 触发的一段提示词，只在执行时进上下文 */
+export interface CommandInfo {
+  name: string;
+  description: string;
+  /** 命令后面可以写什么（输入框里的提示） */
+  argumentHint?: string;
+}
+
+/** 命令面板里的一个命令 */
+export interface CommandDetail extends CommandInfo {
+  body: string;
+  /** 用到的组件模板 */
+  widgets: string[];
+  source: "builtin" | "custom";
+  overrides: boolean;
+  enabled: boolean;
+  file: string;
+  /** 执行时注入的字数 */
+  onUse: number;
+}
+
 export interface VersionMeta {
   id: string;
   parentId: string | null;
@@ -331,6 +352,7 @@ export type ServerMsg =
   | { type: "widget:reply"; req: string; ok: boolean; result?: string; error?: string }
   | { type: "recentDirs"; dirs: { path: string; name: string; lastUsed: number }[] }
   | { type: "skills"; skills: SkillInfo[] }
+  | { type: "commands"; commands: CommandInfo[] }
   | { type: "models"; models: ModelInfo[]; current: string | null; thinking: ThinkingLevel }
   | { type: "queue"; queue: QueueState }
   | { type: "busy"; busy: boolean }
@@ -429,5 +451,6 @@ export type ClientMsg =
   | { type: "widget:state"; id: string; state?: Record<string, unknown>; digest?: string }
   /** 启用 / 禁用技能（全局） */
   | { type: "skills:toggle"; name: string; enabled: boolean }
+  | { type: "commands:toggle"; name: string; enabled: boolean }
   | { type: "model:set"; key: string }
   | { type: "thinking:set"; level: ThinkingLevel };

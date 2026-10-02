@@ -77,11 +77,12 @@ export const WIDGET_GUIDE = `代码是一份自包含的 HTML 片段（可含 <s
 - 宽度约 500px，自适应宽度；高度由内容决定（不要用 100vh / height:100%，给 SVG / Canvas 明确的高度）。
 - 深色背景：页面背景透明，默认文字色 #e6e8eb；配色可用 #7aa2f7 #9ece6a #e0af68 #bb9af7 #7dcfff #f7768e #73daca #ff9e64，次要文字 #8b939e，线条 #3a414c。
 - 读白板数据：window.minder.onData(cb) 注册回调，拿到数据和数据变化时都会调用，参数 data = { self, nodes, edges, state }。
-  self 是本节点 { id, title, summary, parentId, tags }；nodes 是所有节点 [{ id, title, summary, md, parentId, kind, tags }]（组件节点的 md 为空）；
+  self 是本节点 { id, title, summary, parentId, tags }；nodes 是所有节点 [{ id, title, summary, md, parentId, kind, tags, seq, createdAt }]（组件节点的 md 为空；有序子节点按 seq、再按 createdAt 排）；
   edges 是关系线 [{ source, target, dir, label, reverseLabel }]。辅助方法：minder.children(id)、minder.node(id)。
   需要展示白板内容（例如把子节点画成图表、时间线、关系图）时用它，数据变了要能重新渲染。
 - 持久化状态：用户在组件里的输入、勾选、进度等需要保留的东西，用 minder.setState(patch) 保存（浅合并，值为 null 删除该键；只放 JSON，≤ 64KB），
   刷新或重新打开后从 data.state（或 minder.state）恢复；不要用 localStorage。状态变化后用 minder.setDigest(text) 写一句话描述当前状态（≤ 200 字，例如「已完成 3/5 项」），模型平时只看到这句话。
 - 只能改本节点的标签：minder.setTags(add, remove)，适合把组件状态同步成白板上可筛选的标记（例如 done）。不能修改其他节点。
+- minder.focusNode(id) 在白板上定位并选中一个节点（例如点击组件里的条目跳到对应节点）。
 - 不能弹窗（alert / confirm 无效），不能打开新页面或跳转。
 - 运行报错会回传给你，请据此修正。`;
