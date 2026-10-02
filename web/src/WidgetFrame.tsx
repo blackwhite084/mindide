@@ -144,7 +144,14 @@ function usePreviewData(self: BoardNode, preview: WidgetPreview | undefined) {
       return id;
     }
     if (w.op === "delete") {
-      setKids((k) => k.filter((n) => n.id !== w.target));
+      setKids((k) => {
+        const gone = new Set([w.target]);
+        for (let more = true; more; ) {
+          more = false;
+          for (const n of k) if (n.parentId && gone.has(n.parentId) && !gone.has(n.id)) (gone.add(n.id), (more = true));
+        }
+        return k.filter((n) => !gone.has(n.id));
+      });
       return;
     }
     setKids((k) =>

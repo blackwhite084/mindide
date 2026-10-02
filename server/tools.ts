@@ -238,6 +238,7 @@ export function createCanvasTools(ctx: ToolContext) {
           widget: { ref: t.ref, props: resolved },
           parentId: parent,
           open: true,
+          fold: t.fold,
           ...topicPlace(ctx, parent),
         },
         true,

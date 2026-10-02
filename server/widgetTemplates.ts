@@ -15,6 +15,8 @@ export interface WidgetTemplate {
   /** 允许组件修改自己子树的哪些方面 */
   permissions: WidgetPermission[];
   preview?: WidgetPreview;
+  /** 插入时折叠子树：组件自己就是子节点的视图（例如看板），不用在树上再铺一遍 */
+  fold: boolean;
   code: string;
 }
 
@@ -39,6 +41,7 @@ export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
         ...(m.props && typeof m.props === "object" ? { props: m.props } : {}),
         permissions: (Array.isArray(m.permissions) ? m.permissions : []).filter((p: string): p is WidgetPermission => p in PERMISSIONS),
         ...(m.preview && typeof m.preview === "object" ? { preview: m.preview } : {}),
+        fold: m.fold === true,
         code: readFileSync(html, "utf8"),
       });
     } catch {

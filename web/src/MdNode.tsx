@@ -36,6 +36,9 @@ export type MdFlowNode = Node<
     subTopics?: string;
     /** 和不在这一层白板上的节点之间的关系（对方的 id，逗号分隔） */
     external?: string;
+    /** 折叠时：藏起来的卡片总数（含子孙）、前几个子节点的标题（换行分隔） */
+    hidden?: number;
+    hiddenTitles?: string;
   },
   "md"
 >;
@@ -93,7 +96,7 @@ function useFollowActive(ref: React.RefObject<HTMLDivElement | null>, frame: Fra
 }
 
 function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
-  const { node, depth, color, childCount, order, detail, dropTarget, pending, mirror, dim, related, diff, beforeText, subCards, subTopics, external } = data;
+  const { node, depth, color, childCount, order, detail, dropTarget, pending, mirror, dim, related, diff, beforeText, subCards, subTopics, external, hidden, hiddenTitles } = data;
   const mdFrame = useSyncExternalStore(animator.subscribe, () => animator.frame(node.id, "md"));
   const sumFrame = useSyncExternalStore(animator.subscribe, () => animator.frame(node.id, "summary"));
   const frame = mdFrame ?? sumFrame;
@@ -422,14 +425,23 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
         </div>
       )}
       {floating}
-      {childCount > 0 && (
-        <button
-          className="fold-btn nodrag"
-          title={node.fold ? "展开分支" : "折叠分支"}
-          onClick={() => client.patchNode(node.id, { fold: !node.fold })}
-        >
-          {node.fold ? childCount : "−"}
+      {childCount > 0 && node.fold ? (
+        // 折叠后在旁边常驻一叠卡片：藏了多少、前几个是什么，点击展开
+        <button className="fold-stack nodrag" title="展开分支" onClick={() => client.patchNode(node.id, { fold: false })}>
+          <span className="count">{hidden ?? childCount} 张卡片</span>
+          {hiddenTitles?.split("\n").map((t, i) => (
+            <span key={i} className="item">
+              {t}
+            </span>
+          ))}
+          {childCount > 3 && <span className="more">还有 {childCount - 3} 个…</span>}
         </button>
+      ) : (
+        childCount > 0 && (
+          <button className="fold-btn nodrag" title="折叠分支" onClick={() => client.patchNode(node.id, { fold: true })}>
+            −
+          </button>
+        )
       )}
       <Handle id="r" type="source" position={Position.Right} />
       <Handle id="l" type="source" position={Position.Left} isConnectable={false} className="handle-aux" />

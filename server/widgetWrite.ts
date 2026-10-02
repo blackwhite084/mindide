@@ -66,8 +66,9 @@ export function applyWidgetWrite(store: BoardStore, widgetId: string, w: WidgetW
       return node.id;
     }
     case "delete":
+      // 组件里删掉一个任务，它的子任务也一起删（白板上手动删除则是把子节点挂回上一层）
       need("delete");
-      store.deleteNode(inside(w.target).id);
+      store.deleteSubtree(inside(w.target).id);
       return;
     default:
       throw new Error("未知的操作");

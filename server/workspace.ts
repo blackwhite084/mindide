@@ -176,6 +176,7 @@ export class Workspace {
         widget: { ref: template.ref, props },
         parentId: msg.parentId,
         open: true,
+        fold: template.fold,
         ...(msg.parentId ? {} : { scope: msg.scope ?? undefined, ...pos }),
       },
       true,

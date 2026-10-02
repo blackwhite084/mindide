@@ -264,6 +264,12 @@ export class BoardStore {
   }
 
   /** 删除节点，子节点上移到它的父节点下 */
+  /** 连同子孙一起删除（从叶子开始删，没有需要挂回去的子节点）；连续的删除在撤销里算一步 */
+  deleteSubtree(id: string) {
+    for (const c of this.children(id)) this.deleteSubtree(c.id);
+    this.deleteNode(id);
+  }
+
   deleteNode(id: string) {
     const node = this.get(id);
     if (!node) return;

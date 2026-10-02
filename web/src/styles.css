@@ -167,6 +167,23 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 }
 .react-flow__node:hover .fold-btn, .fold-btn:focus { opacity: 1; }
 .fold-btn:hover { background: var(--node-2); }
+/* 折叠后的卡片堆：常驻显示，后面两层错开的边表示「下面还有」 */
+.fold-stack {
+  position: absolute; left: calc(100% + 18px); top: 50%; transform: translateY(-50%);
+  width: 168px; display: flex; flex-direction: column; align-items: stretch; gap: 1px;
+  padding: 6px 9px; text-align: left; cursor: pointer;
+  background: var(--node); border: 1px solid color-mix(in srgb, var(--c) 55%, var(--line));
+  border-radius: 8px; color: var(--text);
+  box-shadow: 4px 4px 0 -1px var(--node), 4px 4px 0 0 color-mix(in srgb, var(--c) 35%, var(--line)),
+    8px 8px 0 -1px var(--node), 8px 8px 0 0 color-mix(in srgb, var(--c) 20%, var(--line));
+  transition: transform 0.15s, border-color 0.15s;
+}
+.fold-stack::before { content: ""; position: absolute; right: 100%; top: 50%; width: 18px; border-top: 1.5px dashed color-mix(in srgb, var(--c) 60%, transparent); }
+.fold-stack:hover:not(:disabled) { background: var(--node-2); border-color: var(--c); transform: translateY(-50%) translateX(2px); }
+.fold-stack .count { font-size: 11.5px; font-weight: 600; color: var(--c); }
+.fold-stack .item { font-size: 11.5px; color: #b4bac3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold-stack .item::before { content: "· "; color: var(--muted); }
+.fold-stack .more { font-size: 11px; color: var(--muted); }
 
 .edit-box { padding: 8px 10px 10px; display: flex; flex-direction: column; gap: 6px; }
 .title-input {
@@ -717,6 +734,9 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 
 .react-flow__handle.handle-aux { opacity: 0 !important; pointer-events: none; }
 .mdnode.mirror .fold-btn { right: auto; left: -11px; }
+.mdnode.mirror .fold-stack { left: auto; right: calc(100% + 18px); }
+.mdnode.mirror .fold-stack::before { right: auto; left: 100%; }
+.mdnode.mirror .fold-stack:hover { transform: translateY(-50%) translateX(-2px); }
 
 /* ---------- 子白板 ---------- */
 .canvas-top { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }

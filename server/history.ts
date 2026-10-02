@@ -34,7 +34,13 @@ export class BoardHistory {
     this.stable = this.capture();
     store.onMessage((msg) => {
       if (!CHANGES.has(msg.type)) return;
-      if (!this.muted && !this.batch) {
+      if (this.muted) {
+        // 静默的改动（展开折叠、组件状态）不延长正在进行的这一步，否则紧跟着的下一次改动会被并进来；
+        // 没有进行中的一步时直接并进稳定快照
+        if (!this.batch) this.stable = this.capture();
+        return;
+      }
+      if (!this.batch) {
         this.batch = true;
         this.undoStack.push(this.stable);
         if (this.undoStack.length > LIMIT) this.undoStack.shift();

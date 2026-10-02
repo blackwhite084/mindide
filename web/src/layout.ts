@@ -146,6 +146,9 @@ function storedColumns<T extends { col?: number }>(items: T[]): T[][] {
   return [...by.keys()].sort((a, b) => a - b).map((c) => by.get(c)!);
 }
 
+/** 折叠后的卡片堆：和父卡片的间距、宽度（含错开的阴影）、每行高度、上下内边距 */
+const FOLD_STACK = { gap: 18, w: 176, line: 17, pad: 22 };
+
 export const widthOf = (depth: number) => (depth === 0 ? 320 : depth === 1 ? 290 : 270);
 
 /**
@@ -321,6 +324,13 @@ export function layoutTree(
     const p = parts(id);
     const gap = gapAfter(depth.get(id) ?? 0);
     const out: Shape = { pos: [[id, 0, 0]], rects: [{ x: 0, y: 0, w: s.w, h: s.h }] };
+    // 折叠的节点旁边有一叠卡片（MdNode 的 .fold-stack），排版时给它留出位置
+    const hidden = byId.get(id)!.fold ? (kids.get(id)?.length ?? 0) : 0;
+    if (hidden) {
+      const h = FOLD_STACK.pad + FOLD_STACK.line * (1 + Math.min(3, hidden) + (hidden > 3 ? 1 : 0));
+      const x = mirror.get(id) ? -FOLD_STACK.gap - FOLD_STACK.w : s.w + FOLD_STACK.gap;
+      out.rects.push({ x, y: s.h / 2 - h / 2, w: FOLD_STACK.w, h });
+    }
     const add = (sh: Shape, dx: number, dy: number) => {
       for (const [cid, x, y] of sh.pos) out.pos.push([cid, x + dx, y + dy]);
       for (const r of sh.rects) out.rects.push({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h });

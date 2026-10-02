@@ -210,6 +210,21 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
     }
     return stats;
   }, [nodes, viewNodes, scopes, view]);
+  // 折叠的节点：藏起来的卡片数和前几个子节点的标题，显示成卡片堆
+  const foldStats = useMemo(() => {
+    const stats = new Map<string, { hidden: number; titles: string }>();
+    if (!viewNodes.some((n) => n.fold)) return stats;
+    const kids = new Map<string, BoardNode[]>();
+    for (const n of nodes) if (n.parentId) (kids.get(n.parentId) ?? kids.set(n.parentId, []).get(n.parentId)!).push(n);
+    const count = (id: string): number => (kids.get(id) ?? []).reduce((s, c) => s + 1 + count(c.id), 0);
+    for (const n of viewNodes) {
+      const cs = kids.get(n.id);
+      if (!n.fold || !cs?.length) continue;
+      const first = [...cs].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity) || a.createdAt - b.createdAt).slice(0, 3);
+      stats.set(n.id, { hidden: count(n.id), titles: first.map((c) => titleOf(c)).join("\n") });
+    }
+    return stats;
+  }, [nodes, viewNodes]);
   const layoutRef = useRef(layout);
   layoutRef.current = layout;
 
@@ -398,6 +413,8 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
           pending: pendingShown.has(id),
           subCards: subStats.get(id)?.cards,
           subTopics: subStats.get(id)?.topics.join("、"),
+          hidden: foldStats.get(id)?.hidden,
+          hiddenTitles: foldStats.get(id)?.titles,
           external: rel.external.get(id)?.join(","),
           mirror: layout.mirror.get(id) ?? false,
           dim: (!!focus && !focus.nodes.has(id)) || (!!state.tagFilter && !n.tags?.includes(state.tagFilter)),

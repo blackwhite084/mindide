@@ -28,6 +28,7 @@
     "additionalProperties": false
   },
   "permissions": ["tags", "create", "edit", "delete"],
+  "fold": true,
   "preview": {
     "children": [
       { "title": "写需求文档", "summary": "周三前给到产品", "tags": ["todo", "P1"] },

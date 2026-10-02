@@ -100,6 +100,7 @@ export type WidgetWrite =
   | { op: "update"; target: string; title?: string; summary?: string; md?: string; addTags?: string[]; removeTags?: string[] }
   /** parentId 省略时挂在组件下面；返回新节点 id */
   | { op: "create"; parentId?: string; title: string; summary?: string; md?: string; tags?: string[] }
+  /** 连同子孙一起删除 */
   | { op: "delete"; target: string };
 
 /** 给前端插入表单用的模板信息（不含代码） */
