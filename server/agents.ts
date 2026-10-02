@@ -10,7 +10,8 @@ import {
 import { nanoid } from "nanoid";
 import { firstLine, type BoardStore } from "./store.ts";
 import { DraftTracker } from "./drafts.ts";
-import { createCanvasTools, type ToolContext } from "./tools.ts";
+import { createCanvasTools, tagAttr, type ToolContext } from "./tools.ts";
+import { widgetStateText } from "./widget.ts";
 import { settings } from "./settings.ts";
 import { createSourceTools } from "./sourceTools.ts";
 import type { SourceLibrary } from "./sources.ts";
@@ -352,8 +353,9 @@ export class MainAgent {
         "[用户选中的节点]\n" +
           selected
             .map((n) => {
-              const tag = n.kind === "widget" ? "widget" : "node";
-              return `<${tag} id="${n.id}" title="${n.title}" summary="${n.summary}">\n${n.md}\n</${tag}>`;
+              if (n.kind !== "widget") return `<node id="${n.id}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</node>`;
+              const state = widgetStateText(n.widget);
+              return `<widget id="${n.id}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</widget>${state ? `\n${state}` : ""}`;
             })
             .join("\n"),
       );

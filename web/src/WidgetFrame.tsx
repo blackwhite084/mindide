@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardNode } from "../../server/types.ts";
-import { codeHash } from "../../server/widget.ts";
+import { cleanDigest, cleanState, codeHash, STATE_MAX } from "../../server/widget.ts";
 import { client } from "./client.ts";
 
 /**
@@ -22,16 +22,34 @@ body { padding: 2px; overflow-x: hidden; }
   const post = (m) => parent.postMessage(Object.assign({ __minder: 1 }, m), "*");
   const report = (e) => post({ type: "error", message: String((e && (e.stack || e.message)) || e).slice(0, 2000) });
   let data = null;
+  let state = {};
   const cbs = [];
+  const list = (v) => (v == null ? [] : (Array.isArray(v) ? v : [v]).map(String));
   window.minder = {
     get data() { return data; },
+    get state() { return state; },
     onData(cb) { cbs.push(cb); if (data) try { cb(data); } catch (e) { report(e); } },
     node: (id) => data && data.nodes.find((n) => n.id === id),
     children: (id) => (data ? data.nodes.filter((n) => n.parentId === (id === undefined ? data.self.id : id)) : []),
+    // 浅合并，值为 null 删除该键；不会触发 onData（组件自己知道改了什么）
+    setState(patch) {
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("minder.setState 需要一个对象");
+      const next = Object.assign({}, state);
+      for (const k of Object.keys(patch)) if (patch[k] === null) delete next[k]; else next[k] = patch[k];
+      const json = JSON.stringify(next);
+      if (json.length > ${STATE_MAX}) throw new Error("minder.setState：状态太大（" + json.length + " 字符，上限 ${STATE_MAX}）");
+      state = JSON.parse(json);
+      if (data) data = Object.assign({}, data, { state });
+      post({ type: "state", state });
+    },
+    setDigest(text) { post({ type: "digest", text: String(text == null ? "" : text) }); },
+    setTags(add, remove) { post({ type: "tags", add: list(add), remove: list(remove) }); },
   };
   addEventListener("message", (e) => {
     if (e.source !== parent || !e.data || !e.data.__minder || e.data.type !== "data") return;
-    data = e.data.data;
+    // 带 state 说明状态来自外部（首次运行、模型修改、另一个窗口），否则保留本地的
+    if ("state" in e.data) state = e.data.state || {};
+    data = Object.assign({}, e.data.data, { state });
     for (const cb of cbs) try { cb(data); } catch (err) { report(err); }
   });
   addEventListener("error", (e) => report(e.error || e.message));
@@ -64,14 +82,105 @@ function useBoardData(self: BoardNode) {
   const edges = useSyncExternalStore(client.subscribe, () => client.state.edges);
   return useMemo(
     () => ({
-      self: { id: self.id, title: self.title, summary: self.summary, parentId: self.parentId },
+      self: { id: self.id, title: self.title, summary: self.summary, parentId: self.parentId, tags: self.tags ?? [] },
       nodes: [...nodes.values()]
         .filter((n) => !n.draft)
-        .map(({ id, title, summary, md, parentId, kind }) => ({ id, title, summary, md: kind === "widget" ? "" : md, parentId, kind })),
+        .map(({ id, title, summary, md, parentId, kind, tags }) => ({
+          id,
+          title,
+          summary,
+          md: kind === "widget" ? "" : md,
+          parentId,
+          kind,
+          tags: tags ?? [],
+        })),
       edges: [...edges.values()].map(({ source, target, dir, label, reverseLabel }) => ({ source, target, dir, label, reverseLabel })),
     }),
-    [nodes, edges, self.id, self.title, self.summary, self.parentId],
+    [nodes, edges, self.id, self.title, self.summary, self.parentId, self.tags],
   );
+}
+
+const STATE_DEBOUNCE = 300;
+
+/**
+ * 组件状态的双向同步。组件写入的状态先留在 iframe 里，防抖后发给服务端；
+ * 服务端回来的状态如果是自己发出去的（回声）就不再推回组件，免得覆盖组件里更新的本地状态；
+ * 其余变化（模型修改、撤销、另一个窗口）才推给组件。
+ */
+function useWidgetState(node: BoardNode) {
+  const nodeRef = useRef(node);
+  nodeRef.current = node;
+  /** 组件里现在的状态（JSON） */
+  const known = useRef<string | null>(null);
+  /** 发出去还没回来的状态 */
+  const inflight = useRef(new Set<string>());
+  const pending = useRef<{ state?: Record<string, unknown>; digest?: string }>({});
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const flush = (id = nodeRef.current.id) => {
+    clearTimeout(timer.current);
+    const p = pending.current;
+    pending.current = {};
+    if (p.state === undefined && p.digest === undefined) return;
+    client.send({ type: "widget:state", id, ...p });
+  };
+  const schedule = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => flush(), STATE_DEBOUNCE);
+  };
+  // 卡片收起、切换白板时把没发出去的写入发掉
+  useEffect(() => {
+    const id = node.id;
+    return () => flush(id);
+  }, [node.id]);
+
+  /** 组件发来的消息；返回 true 表示已处理 */
+  const onMessage = (m: any): boolean => {
+    if (m.type === "state") {
+      const r = cleanState(m.state);
+      if ("error" in r) return true;
+      const json = JSON.stringify(r.state);
+      known.current = json;
+      inflight.current.add(json);
+      pending.current.state = r.state;
+      schedule();
+    } else if (m.type === "digest" && typeof m.text === "string") {
+      pending.current.digest = cleanDigest(m.text);
+      schedule();
+    } else if (m.type === "tags" && Array.isArray(m.add) && Array.isArray(m.remove)) {
+      const n = nodeRef.current;
+      const drop = new Set(m.remove.map(String));
+      const tags = [...new Set([...(n.tags ?? []), ...m.add.map(String)])].filter((t) => !drop.has(t));
+      if (tags.join("\n") !== (n.tags ?? []).join("\n")) client.send({ type: "node:update", id: n.id, patch: { tags } });
+    } else return false;
+    return true;
+  };
+
+  /** 服务端的状态有变化时调用：需要推给组件就返回它 */
+  const external = (): { state: Record<string, unknown> } | undefined => {
+    const state = nodeRef.current.widget?.state ?? {};
+    const json = JSON.stringify(state);
+    if (json === known.current) {
+      // 最新的写入已经回来，之前的都不会再来了
+      inflight.current.clear();
+      return;
+    }
+    if (inflight.current.has(json)) return;
+    known.current = json;
+    // 外部的修改优先：丢掉还没发出去的本地状态
+    delete pending.current.state;
+    return { state };
+  };
+
+  /** 组件（重新）开始运行：把当前状态交给它 */
+  const initial = () => {
+    const state = nodeRef.current.widget?.state ?? {};
+    known.current = JSON.stringify(state);
+    inflight.current.clear();
+    return { state };
+  };
+
+  return { onMessage, external, initial };
 }
 
 export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active: boolean; runKey: number }) {
@@ -85,6 +194,9 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
   const data = useBoardData(node);
   const dataRef = useRef(data);
   dataRef.current = data;
+  const sync = useWidgetState(node);
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
 
   const frameKey = `${hash}-${runKey}`;
   // 同一个 iframe 第二次 load 说明代码试图跳转（已被 frame-src 拦下）
@@ -95,7 +207,9 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
     if (++loads.current.n >= 2) onNavigate.current?.();
   };
 
-  const sendData = () => ref.current?.contentWindow?.postMessage({ __minder: 1, type: "data", data: dataRef.current }, "*");
+  /** extra 带 state 时组件会用它替换本地状态 */
+  const sendData = (extra?: { state: Record<string, unknown> }) =>
+    ref.current?.contentWindow?.postMessage({ __minder: 1, type: "data", data: dataRef.current, ...extra }, "*");
 
   // 每次（重新）运行：清空状态，收集 ready 之后一小段时间内的报错，再上报给服务端
   useEffect(() => {
@@ -111,6 +225,7 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
     const onMessage = (e: MessageEvent) => {
       if (e.source !== ref.current?.contentWindow || !e.data?.__minder) return;
       const m = e.data;
+      if (syncRef.current.onMessage(m)) return;
       if (m.type === "resize" && typeof m.h === "number") {
         setHeight(Math.max(MIN_H, Math.min(MAX_H, m.h)));
       } else if (m.type === "error" && typeof m.message === "string") {
@@ -119,7 +234,7 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
         if (reported) report();
       } else if (m.type === "ready") {
         setReady(true);
-        sendData();
+        sendData(syncRef.current.initial());
         // 给异步代码（定时器、第一次拿到数据后的渲染）一点时间暴露错误
         timer = setTimeout(report, 500);
       }
@@ -139,9 +254,17 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
   // 白板变化时推给组件（节流，AI 流式写节点时不至于每个 token 都推）
   useEffect(() => {
     if (!ready) return;
-    const t = setTimeout(sendData, 200);
+    const t = setTimeout(() => sendData(), 200);
     return () => clearTimeout(t);
   }, [data, ready]);
+
+  // 状态被外部改了（模型、撤销、另一个窗口）：马上推给组件
+  const widgetState = node.widget?.state;
+  useEffect(() => {
+    if (!ready) return;
+    const ext = sync.external();
+    if (ext) sendData(ext);
+  }, [widgetState, ready]);
 
   return (
     <div className={`widget ${active ? "active nodrag nowheel" : ""}`}>

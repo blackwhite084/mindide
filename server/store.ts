@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { nanoid } from "nanoid";
-import type { AskAnswer, Board, BoardEdge, BoardGroup, BoardNode, ChatEntry, EdgePatch, EditField, GroupPatch, ServerMsg, Task } from "./types.ts";
-import { codeHash } from "./widget.ts";
+import type { AskAnswer, Board, BoardEdge, BoardGroup, BoardNode, ChatEntry, EdgePatch, EditField, GroupPatch, ServerMsg, Task, WidgetData } from "./types.ts";
+import { cleanDigest, cleanState, cleanWidget, codeHash } from "./widget.ts";
 import { scopeOf, scopePath } from "./scope.ts";
 
 type Listener = (msg: ServerMsg) => void;
@@ -524,7 +524,7 @@ export class BoardStore {
   /** 导入一组节点和关系；merge 时重新分配 id，避免和现有节点冲突 */
   importNodes(
     mode: "replace" | "merge",
-    nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> & Partial<Pick<BoardNode, "subboard" | "scope">>)[],
+    nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> & Partial<Pick<BoardNode, "subboard" | "scope" | "widget">>)[],
     edges: Pick<BoardEdge, "source" | "target" | "dir" | "label" | "reverseLabel">[],
     parentId: string | null = null,
   ) {
@@ -540,6 +540,7 @@ export class BoardStore {
       ...(isSide(n.side) ? { side: n.side } : {}),
       ...(Array.isArray(n.tags) && normalizeTags(n.tags).length ? { tags: normalizeTags(n.tags) } : {}),
       ...(n.subboard ? { subboard: true } : {}),
+      ...(n.kind === "widget" ? stripUndefined({ widget: cleanWidget(n.widget) }) : {}),
       // 子白板里的主题保持在子白板里；其余顶层节点按导入方式挂载
       ...(n.scope && idMap.has(n.scope) ? { scope: idMap.get(n.scope)! } : {}),
       parentId:
@@ -582,6 +583,42 @@ export class BoardStore {
   upsertTask(task: Task) {
     this.tasks.set(task.id, task);
     this.emit({ type: "task:upsert", task });
+  }
+
+  // ---------- 组件状态（持久化，不算内容编辑） ----------
+
+  /**
+   * 写组件状态：state 整体替换（组件运行时写入）或浅合并（stateMerge，模型写入，值为 null 删除该键）。
+   * 出错时抛出说明；没有变化则不广播
+   */
+  setWidget(id: string, { state, stateMerge, digest }: { state?: unknown; stateMerge?: Record<string, unknown>; digest?: string }) {
+    const node = this.get(id);
+    if (!node || node.kind !== "widget") throw new Error(`节点 ${id} 不是组件`);
+    const next: WidgetData = { ...node.widget };
+    if (stateMerge) {
+      const merged: Record<string, unknown> = { ...next.state };
+      for (const [k, v] of Object.entries(stateMerge)) {
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      }
+      state = merged;
+    }
+    if (state !== undefined) {
+      const r = cleanState(state);
+      if ("error" in r) throw new Error(r.error);
+      next.state = r.state;
+      if (!Object.keys(next.state).length) delete next.state;
+    }
+    if (digest !== undefined) {
+      next.digest = cleanDigest(digest);
+      if (!next.digest) delete next.digest;
+    }
+    if (JSON.stringify(next) === JSON.stringify(node.widget ?? {})) return node;
+    if (Object.keys(next).length) node.widget = next;
+    else delete node.widget;
+    node.updatedAt = Date.now();
+    this.emit({ type: "node:upsert", node });
+    return node;
   }
 
   // ---------- 组件运行结果（前端上报，不持久化） ----------
@@ -663,7 +700,7 @@ export class BoardStore {
     if (!hits.length) return `(没有带 #${tag} 标签的节点)`;
     return hits
       .map((n) => {
-        const summary = n.summary || (n.kind === "widget" ? "" : firstLine(n.md, 50));
+        const summary = outlineSummary(n);
         const parent = n.parentId ? this.get(n.parentId) : undefined;
         const scope = this.scopeOf(n.id);
         return `- [${n.id}] ${n.title || "(无标题)"}${summary ? ` — ${summary}` : ""}${tagText(n)}${parent ? `（属于 [${parent.id}] ${parent.title || "(无标题)"}）` : "（主题）"}${scope ? `〔在 ${this.scopeName(scope)}〕` : ""}`;
@@ -680,7 +717,7 @@ export class BoardStore {
     const walk = (list: BoardNode[], depth: number) => {
       for (const n of list) {
         if (lines.length >= maxNodes) return;
-        const summary = n.summary || (n.kind === "widget" ? "" : firstLine(n.md, 50));
+        const summary = outlineSummary(n);
         const tag = n.kind === "widget" ? "[组件] " : n.subboard ? "[子白板] " : "";
         const inside = n.subboard ? `（入口卡片，里面 ${this.subboardSize(n.id)} 张卡片，见下方「子白板 [${n.id}]」）` : "";
         if (n.subboard) entries.push(n);
@@ -793,4 +830,11 @@ export function firstLine(md: string, max = 40) {
   const line = md.split("\n").find((l) => l.trim()) ?? "";
   const s = line.replace(/^[#>\-*\d.\s]+/, "").replace(/\*\*/g, "").trim();
   return s.length > max ? s.slice(0, max) + "…" : s;
+}
+
+/** 思维树里一行的摘要；组件附上它对自己状态的描述 */
+function outlineSummary(n: BoardNode) {
+  if (n.kind !== "widget") return n.summary || firstLine(n.md, 50);
+  const digest = n.widget?.digest ? `〔状态：${n.widget.digest}〕` : "";
+  return [n.summary, digest].filter(Boolean).join(" ");
 }

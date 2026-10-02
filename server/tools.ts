@@ -1,7 +1,7 @@
 import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { firstLine, type BoardStore } from "./store.ts";
-import { WIDGET_GUIDE } from "./widget.ts";
+import { WIDGET_GUIDE, widgetStateText } from "./widget.ts";
 import { findSkill, listSkills, skillBlock } from "./skills.ts";
 
 export interface ToolContext {
@@ -37,7 +37,7 @@ async function widgetReport(ctx: ToolContext, id: string) {
   return r.error ? `运行报错，请用 canvas_edit_node 修复：\n${r.error}` : "运行正常";
 }
 
-const tagAttr = (n: { tags?: string[] }) => (n.tags?.length ? ` tags="${n.tags.join(",")}"` : "");
+export const tagAttr = (n: { tags?: string[] }) => (n.tags?.length ? ` tags="${n.tags.join(",")}"` : "");
 
 const SIDE_DESC =
   "放在父节点的哪一边：left 左边、right 右边、bottom 下边（在父节点正下方，适合补充说明、结论或总结）；" +
@@ -141,7 +141,8 @@ export function createCanvasTools(ctx: ToolContext) {
             const n = must(ctx, id);
             if (n.kind === "widget") {
               const error = ctx.store.widgetResult(n.id)?.error;
-              return `<widget id="${n.id}" parent="${n.parentId ?? "root"}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</widget>${error ? `\n<runtime-error>\n${error}\n</runtime-error>` : ""}`;
+              const state = widgetStateText(n.widget);
+              return `<widget id="${n.id}" parent="${n.parentId ?? "root"}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</widget>${state ? `\n${state}` : ""}${error ? `\n<runtime-error>\n${error}\n</runtime-error>` : ""}`;
             }
             return `<node id="${n.id}" parent="${n.parentId ?? "root"}" title="${n.title}" summary="${n.summary}"${tagAttr(n)}>\n${n.md}\n</node>`;
           })
@@ -224,9 +225,17 @@ export function createCanvasTools(ctx: ToolContext) {
         }),
       ),
       ordered: Type.Optional(Type.Boolean({ description: ORDERED_DESC })),
+      state: Type.Optional(
+        Type.Record(Type.String(), Type.Unknown(), {
+          description:
+            "只对组件节点：浅合并进组件的持久化状态（值为 null 删除该键）。状态属于用户（组件里的输入、进度等），只在用户要求时修改，并保持组件代码能识别的结构",
+        }),
+      ),
     }),
-    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered }) => {
+    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, state }) => {
       const node = must(ctx, id);
+      if (state && node.kind !== "widget") throw new Error(`节点 ${node.id} 不是组件，没有 state`);
+      if (state) ctx.store.setWidget(node.id, { stateMerge: state });
       if (ordered !== undefined && ordered !== !!node.ordered) ctx.store.updateNode(node.id, { ordered });
       if (side) ctx.store.updateNode(node.id, { side, ...(node.pinned ? { pinned: false } : {}) });
       if (addTags?.length || removeTags?.length) ctx.store.addRemoveTags(node.id, addTags, removeTags);
@@ -239,7 +248,7 @@ export function createCanvasTools(ctx: ToolContext) {
       }
       if (title !== undefined && title !== node.title) ctx.store.updateNode(node.id, { title });
       if (summary !== undefined) ctx.store.editNode(node.id, summary, ctx.by, "summary");
-      if (next === node.md) return result(`已修改节点 ${node.id}`, node.id);
+      if (next === node.md) return result(state ? `已修改组件 ${node.id} 的状态` : `已修改节点 ${node.id}`, node.id);
       ctx.store.editNode(node.id, next, ctx.by);
       if (node.kind !== "widget") return result(`已修改节点 ${node.id}`, node.id);
       // 展开才会运行，也让用户看到改动的效果

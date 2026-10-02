@@ -85,8 +85,18 @@ export interface BoardNode {
   /** 顶层分列时在第几列（只对根节点有效）；AI 一轮结束时定下来，之后手动编辑不再重排 */
   col?: number;
   lastEdit?: LastEdit;
+  /** 组件节点的运行状态（只对 kind = "widget" 有效） */
+  widget?: WidgetData;
   createdAt: number;
   updatedAt: number;
+}
+
+/** 组件自己持久化的状态：主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
+export interface WidgetData {
+  /** 任意 JSON 对象，组件用 minder.setState 写入 */
+  state?: Record<string, unknown>;
+  /** 组件对当前状态的一句话描述，给模型看（canvas_list 里只显示它，不显示 state） */
+  digest?: string;
 }
 
 /** 节点之间的关系线（树的父子关系不在这里） */
@@ -313,7 +323,7 @@ export type ClientMsg =
       name: string;
       parentId?: string | null;
       nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> &
-        Partial<Pick<BoardNode, "subboard" | "scope">>)[];
+        Partial<Pick<BoardNode, "subboard" | "scope" | "widget">>)[];
       edges: Pick<BoardEdge, "source" | "target" | "dir" | "label" | "reverseLabel">[];
     }
   | { type: "version:checkout"; id: string }
@@ -334,5 +344,7 @@ export type ClientMsg =
   | { type: "recentDirs:forget"; path: string }
   /** 组件节点在前端运行后的结果（hash 对应运行的那版代码） */
   | { type: "widget:status"; id: string; hash: string; error: string | null }
+  /** 组件运行时写入的状态 / 描述（只传变了的那项） */
+  | { type: "widget:state"; id: string; state?: Record<string, unknown>; digest?: string }
   | { type: "model:set"; key: string }
   | { type: "thinking:set"; level: ThinkingLevel };

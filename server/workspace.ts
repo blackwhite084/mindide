@@ -293,6 +293,14 @@ export class Workspace {
       case "widget:status":
         store.reportWidget(msg.id, msg.hash, msg.error);
         break;
+      case "widget:state":
+        // 组件里的操作不单独算一步撤销，也不打「已改」，随下一次快照一起记录
+        try {
+          this.history.quiet(() => store.setWidget(msg.id, { state: msg.state, digest: msg.digest }));
+        } catch {
+          // 组件不存在或状态不合法：前端已经先校验过，这里忽略
+        }
+        break;
       case "sources:remove":
         this.sources.remove(msg.id);
         break;
