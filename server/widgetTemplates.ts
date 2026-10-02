@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import Schema from "typebox/schema";
 import { cleanState } from "./widget.ts";
-import type { WidgetPermission } from "./types.ts";
+import type { WidgetPermission, WidgetPreview } from "./types.ts";
 
 export interface WidgetTemplate {
   /** 技能名/模板名，如 kanban/board */
@@ -14,6 +14,7 @@ export interface WidgetTemplate {
   props?: Record<string, unknown>;
   /** 允许组件修改自己子树的哪些方面 */
   permissions: WidgetPermission[];
+  preview?: WidgetPreview;
   code: string;
 }
 
@@ -37,6 +38,7 @@ export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
         description: String(m.description ?? ""),
         ...(m.props && typeof m.props === "object" ? { props: m.props } : {}),
         permissions: (Array.isArray(m.permissions) ? m.permissions : []).filter((p: string): p is WidgetPermission => p in PERMISSIONS),
+        ...(m.preview && typeof m.preview === "object" ? { preview: m.preview } : {}),
         code: readFileSync(html, "utf8"),
       });
     } catch {

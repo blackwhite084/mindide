@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { BoardNode } from "../../server/types.ts";
+import type { BoardNode, WidgetPreview, WidgetWrite } from "../../server/types.ts";
 import { cleanDigest, cleanState, runHash, STATE_MAX } from "../../server/widget.ts";
 import { client } from "./client.ts";
 
@@ -120,6 +120,45 @@ function useBoardData(self: BoardNode) {
   );
 }
 
+type FrameNode = { id: string; title: string; summary: string; md: string; parentId: string | null; kind: string; tags: string[] };
+
+/** 预览（技能面板里）：用清单里的样例子节点代替白板，组件的写操作只改这份本地数据 */
+function usePreviewData(self: BoardNode, preview: WidgetPreview | undefined) {
+  const [kids, setKids] = useState<FrameNode[]>(() =>
+    (preview?.children ?? []).map((c, i) => ({ id: `sample-${i}`, title: c.title, summary: c.summary ?? "", md: "", parentId: self.id, kind: "note", tags: c.tags ?? [] })),
+  );
+  const seq = useRef(0);
+  const data = useMemo(
+    () => ({
+      self: { id: self.id, title: self.title, summary: self.summary, parentId: null, tags: [] },
+      props: self.widget?.props ?? {},
+      nodes: [{ id: self.id, title: self.title, summary: self.summary, md: "", parentId: null, kind: "widget", tags: [] }, ...kids],
+      edges: [],
+    }),
+    [kids, self.id, self.title, self.summary, self.widget?.props],
+  );
+  const write = async (w: WidgetWrite): Promise<string | undefined> => {
+    if (w.op === "create") {
+      const id = `new-${++seq.current}`;
+      setKids((k) => [...k, { id, title: w.title, summary: w.summary ?? "", md: w.md ?? "", parentId: w.parentId ?? self.id, kind: "note", tags: w.tags ?? [] }]);
+      return id;
+    }
+    if (w.op === "delete") {
+      setKids((k) => k.filter((n) => n.id !== w.target));
+      return;
+    }
+    setKids((k) =>
+      k.map((n) => {
+        if (n.id !== w.target) return n;
+        const drop = new Set(w.removeTags ?? []);
+        const tags = [...new Set([...n.tags, ...(w.addTags ?? [])])].filter((t) => !drop.has(t));
+        return { ...n, ...(w.title !== undefined ? { title: w.title } : {}), ...(w.summary !== undefined ? { summary: w.summary } : {}), tags };
+      }),
+    );
+  };
+  return { data, write };
+}
+
 const templates = new Map<string, Promise<string | null>>();
 
 /** 模板组件的代码：undefined 表示还在加载，null 表示找不到。点「重新运行」时重新取，改了模板不用刷新页面 */
@@ -151,7 +190,7 @@ const STATE_DEBOUNCE = 300;
  * 服务端回来的状态如果是自己发出去的（回声）就不再推回组件，免得覆盖组件里更新的本地状态；
  * 其余变化（模型修改、撤销、另一个窗口）才推给组件。
  */
-function useWidgetState(node: BoardNode) {
+function useWidgetState(node: BoardNode, preview: WidgetPreview | undefined) {
   const nodeRef = useRef(node);
   nodeRef.current = node;
   /** 组件里现在的状态（JSON） */
@@ -165,7 +204,8 @@ function useWidgetState(node: BoardNode) {
     clearTimeout(timer.current);
     const p = pending.current;
     pending.current = {};
-    if (p.state === undefined && p.digest === undefined) return;
+    // 预览：状态只留在 iframe 里
+    if (preview || (p.state === undefined && p.digest === undefined)) return;
     client.send({ type: "widget:state", id, ...p });
   };
   const schedule = () => {
@@ -195,13 +235,14 @@ function useWidgetState(node: BoardNode) {
       const n = nodeRef.current;
       const drop = new Set(m.remove.map(String));
       const tags = [...new Set([...(n.tags ?? []), ...m.add.map(String)])].filter((t) => !drop.has(t));
-      if (tags.join("\n") !== (n.tags ?? []).join("\n")) client.send({ type: "node:update", id: n.id, patch: { tags } });
+      if (!preview && tags.join("\n") !== (n.tags ?? []).join("\n")) client.send({ type: "node:update", id: n.id, patch: { tags } });
     } else return false;
     return true;
   };
 
   /** 服务端的状态有变化时调用：需要推给组件就返回它 */
   const external = (): { state: Record<string, unknown> } | undefined => {
+    if (preview) return;
     const state = nodeRef.current.widget?.state ?? {};
     const json = JSON.stringify(state);
     if (json === known.current) {
@@ -218,7 +259,7 @@ function useWidgetState(node: BoardNode) {
 
   /** 组件（重新）开始运行：把当前状态交给它 */
   const initial = () => {
-    const state = nodeRef.current.widget?.state ?? {};
+    const state = preview ? (preview.state ?? {}) : (nodeRef.current.widget?.state ?? {});
     known.current = JSON.stringify(state);
     inflight.current.clear();
     return { state };
@@ -227,7 +268,8 @@ function useWidgetState(node: BoardNode) {
   return { onMessage, external, initial };
 }
 
-export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active: boolean; runKey: number }) {
+/** preview 给出时是预览：数据来自样例，不读写白板，也不上报运行结果 */
+export function WidgetFrame({ node, active, runKey, preview }: { node: BoardNode; active: boolean; runKey: number; preview?: WidgetPreview }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(120);
   const [error, setError] = useState<string | null>(null);
@@ -237,10 +279,14 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
   const code = tplRef ? tplCode : node.md;
   const hash = useMemo(() => runHash(code ?? "", node.widget), [code, tplRef, node.widget?.props]);
   const doc = useMemo(() => (code ? buildDoc(code) : ""), [code]);
-  const data = useBoardData(node);
-  const dataRef = useRef(data);
+  const boardData = useBoardData(node);
+  const sample = usePreviewData(node, preview);
+  const data = preview ? sample.data : boardData;
+  const dataRef = useRef<unknown>(data);
   dataRef.current = data;
-  const sync = useWidgetState(node);
+  const sampleRef = useRef(sample);
+  sampleRef.current = sample;
+  const sync = useWidgetState(node, preview);
   const syncRef = useRef(sync);
   syncRef.current = sync;
 
@@ -269,7 +315,7 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
     let timer: ReturnType<typeof setTimeout> | undefined;
     const report = () => {
       reported = true;
-      client.send({ type: "widget:status", id: node.id, hash, error: err });
+      if (!preview) client.send({ type: "widget:status", id: node.id, hash, error: err });
     };
     if (loading) return;
     if (missing) {
@@ -285,7 +331,7 @@ export function WidgetFrame({ node, active, runKey }: { node: BoardNode; active:
       if (m.type === "write" && m.write && typeof m.write === "object") {
         const win = e.source as Window;
         const reply = (r: { ok: boolean; result?: string; error?: string }) => win.postMessage({ __minder: 1, type: "reply", req: m.req, ...r }, "*");
-        client.widgetWrite(node.id, m.write).then(
+        (preview ? sampleRef.current.write(m.write) : client.widgetWrite(node.id, m.write)).then(
           (result) => reply({ ok: true, result }),
           (err: Error) => reply({ ok: false, error: err.message }),
         );

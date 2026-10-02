@@ -9,6 +9,7 @@ import { CompareBanner } from "./CompareBanner.tsx";
 import { ContextMenu } from "./ContextMenu.tsx";
 import { FileMenu } from "./FileMenu.tsx";
 import { SearchPalette } from "./SearchPalette.tsx";
+import { SkillsPanel } from "./SkillsPanel.tsx";
 import { SourcesPanel } from "./SourcesPanel.tsx";
 import { BoardSwitcher, ModelMenu, NewBoardButton } from "./TopbarMenus.tsx";
 import { OutlinePanel } from "./OutlinePanel.tsx";
@@ -19,6 +20,8 @@ function Shell() {
   const [selected, setSelected] = useState<string[]>([]);
   const [follow, setFollow] = useState(() => localStorage.getItem("follow") !== "0");
   const [panel, setPanel] = useState(true);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const closeSkills = useCallback(() => setSkillsOpen(false), []);
   const [tab, setTab] = useState<"chat" | "outline" | "sources" | "versions">("chat");
   const [detail, setDetail] = useState<"summary" | "full">(() =>
     localStorage.getItem("detail") === "full" ? "full" : "summary",
@@ -101,6 +104,9 @@ function Shell() {
           <button className="ghost" title="搜索节点" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}>
             搜索 <span className="kbd">⌘K</span>
           </button>
+          <button className="ghost" title="查看、启用或禁用技能和它们自带的组件" onClick={() => setSkillsOpen(true)}>
+            技能
+          </button>
           <FileMenu selected={selected} />
           <button className="ghost" onClick={() => setPanel(!panel)}>
             {panel ? "隐藏侧栏" : "侧栏"}
@@ -143,6 +149,7 @@ function Shell() {
       <ContextMenu />
       <SearchPalette state={state} />
       <CardDetail state={state} />
+      {skillsOpen && <SkillsPanel selected={selected} onClose={closeSkills} />}
       {panel && (
         <aside className="panel">
           <div className="panel-tabs">

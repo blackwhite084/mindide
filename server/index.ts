@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { WEB_DIST } from "./paths.ts";
 import { isSupported } from "./sources.ts";
 import { listModels } from "./agents.ts";
-import { allTemplates, findTemplate, listSkills } from "./skills.ts";
+import { allTemplates, findTemplate, listSkills, setSkillEnabled, skillDetails } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
 import type { ClientMsg, ServerMsg, WidgetTemplateInfo } from "./types.ts";
@@ -88,6 +88,9 @@ app.get<{ Querystring: { path?: string } }>("/api/fs/dirs", async (req, reply) =
     return reply.code(400).send({ error: `无法读取目录：${abs}` });
   }
 });
+
+/** 技能面板：所有技能（包括禁用的）的正文、模板和上下文占用 */
+app.get("/api/skills", async () => skillDetails());
 
 /** 所有组件模板（前端插入表单用，不含代码） */
 app.get("/api/widgets", async () =>
@@ -194,6 +197,11 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
     case "recentDirs:forget":
       forgetDir(msg.path);
       broadcast({ type: "recentDirs", dirs: settings.recentDirs });
+      return;
+    case "skills:toggle":
+      setSkillEnabled(msg.name, msg.enabled);
+      for (const w of boards.workspaces()) w.main.refreshSystemPrompt();
+      broadcast({ type: "skills", skills: listSkills() });
       return;
     case "model:set":
       if (!models.some((m) => m.key === msg.key)) return;

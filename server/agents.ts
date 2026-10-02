@@ -92,6 +92,8 @@ async function makeSession(systemPrompt: () => string, ctx: ToolContext, sources
     noContextFiles: true,
   });
   await loader.reload();
+  // 每次重建 system prompt 时重新取（例如启用 / 禁用技能后），见 refreshSystemPrompt
+  loader.getSystemPrompt = systemPrompt;
   const customTools = [
     ...createCanvasTools(ctx),
     ...WEB_TOOLS,
@@ -380,6 +382,11 @@ export class MainAgent {
   get modelKey(): string | null {
     const m = this.session.model;
     return m ? `${m.provider}/${m.id}` : null;
+  }
+
+  /** 技能清单变了：重建 system prompt，下一轮生效，对话上下文保留 */
+  refreshSystemPrompt() {
+    this.session.setActiveToolsByName(this.session.getActiveToolNames());
   }
 
   /** 切换模型与思考强度（下一次请求生效） */

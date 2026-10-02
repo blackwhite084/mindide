@@ -27,5 +27,13 @@
     },
     "additionalProperties": false
   },
-  "permissions": ["tags", "create", "edit", "delete"]
+  "permissions": ["tags", "create", "edit", "delete"],
+  "preview": {
+    "children": [
+      { "title": "写需求文档", "summary": "周三前给到产品", "tags": ["todo", "P1"] },
+      { "title": "整理竞品资料", "tags": ["todo"] },
+      { "title": "搭项目脚手架", "tags": ["doing"] },
+      { "title": "技术选型", "summary": "已确定用 React + Vite", "tags": ["done"] }
+    ]
+  }
 }

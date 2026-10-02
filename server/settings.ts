@@ -10,6 +10,8 @@ export interface Settings {
   thinking: ThinkingLevel;
   /** 用过的本地目录（以后做成多用户时按用户保存） */
   recentDirs: RecentDir[];
+  /** 禁用的技能名 */
+  disabledSkills: string[];
 }
 
 export interface RecentDir {
@@ -20,7 +22,7 @@ export interface RecentDir {
 
 const FILE = join(DATA_DIR, "settings.json");
 
-export const settings: Settings = { thinking: "low", recentDirs: [] };
+export const settings: Settings = { thinking: "low", recentDirs: [], disabledSkills: [] };
 
 if (existsSync(FILE)) Object.assign(settings, JSON.parse(readFileSync(FILE, "utf8")));
 

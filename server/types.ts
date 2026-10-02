@@ -109,6 +109,28 @@ export interface WidgetTemplateInfo {
   description: string;
   props?: Record<string, unknown>;
   permissions: WidgetPermission[];
+  /** 技能面板里预览用的样例数据 */
+  preview?: WidgetPreview;
+}
+
+/** 模板清单里的预览样例：组件的子节点和状态 */
+export interface WidgetPreview {
+  children?: { title: string; summary?: string; tags?: string[] }[];
+  state?: Record<string, unknown>;
+}
+
+/** 技能面板里的一个技能 */
+export interface SkillDetail extends SkillInfo {
+  body: string;
+  source: "builtin" | "custom";
+  overrides: boolean;
+  enabled: boolean;
+  dir: string;
+  /** 常驻在每一轮 system prompt 里的字数 */
+  resident: number;
+  /** 被调用时注入的字数（正文 + 模板清单） */
+  onUse: number;
+  templates: WidgetTemplateInfo[];
 }
 
 /** 组件节点的附加数据。state / digest 主要由组件运行时写入，不算内容编辑（没有「已改」标记） */
@@ -387,5 +409,7 @@ export type ClientMsg =
   | { type: "widget:write"; id: string; req: string; write: WidgetWrite }
   /** 组件运行时写入的状态 / 描述（只传变了的那项） */
   | { type: "widget:state"; id: string; state?: Record<string, unknown>; digest?: string }
+  /** 启用 / 禁用技能（全局） */
+  | { type: "skills:toggle"; name: string; enabled: boolean }
   | { type: "model:set"; key: string }
   | { type: "thinking:set"; level: ThinkingLevel };

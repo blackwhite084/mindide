@@ -29,15 +29,33 @@ function initial(f: Field): string | boolean {
   return d === undefined ? "" : String(d);
 }
 
-/** 插入组件模板：先选模板，再按它的 props schema 填参数。parentId 为空时作为新主题放在 pos */
-export function WidgetInsertForm({ parentId, pos }: { parentId: string | null; pos?: { x: number; y: number } }) {
+/**
+ * 插入组件模板：先选模板，再按它的 props schema 填参数。parentId 为空时作为新主题放在 pos（没有 pos 时自动排版）。
+ * 给了 template 就跳过选择（技能面板里用），返回时调用 onCancel
+ */
+export function WidgetInsertForm({
+  parentId,
+  pos,
+  template,
+  onDone,
+  onCancel,
+}: {
+  parentId: string | null;
+  pos?: { x: number; y: number };
+  template?: WidgetTemplateInfo;
+  onDone?: (id: string | undefined) => void;
+  onCancel?: () => void;
+}) {
   const [templates, setTemplates] = useState<WidgetTemplateInfo[] | null>(null);
-  const [picked, setPicked] = useState<WidgetTemplateInfo | null>(null);
-  const [values, setValues] = useState<Record<string, string | boolean>>({});
+  const [picked, setPicked] = useState<WidgetTemplateInfo | null>(template ?? null);
+  const [values, setValues] = useState<Record<string, string | boolean>>(() =>
+    template ? Object.fromEntries(fieldsOf(template).map((f) => [f.key, initial(f)])) : {},
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (template) return;
     fetch("/api/widgets")
       .then((r) => r.json())
       .then(setTemplates)
@@ -71,6 +89,7 @@ export function WidgetInsertForm({ parentId, pos }: { parentId: string | null; p
     try {
       const id = await client.widgetInsert(picked.ref, props, parentId, pos);
       ui.closeMenu();
+      onDone?.(id);
       if (id) setTimeout(() => ui.focusNode(id), 300);
     } catch (e) {
       setError((e as Error).message);
@@ -144,8 +163,8 @@ export function WidgetInsertForm({ parentId, pos }: { parentId: string | null; p
       })}
       {error && <div className="form-error">{error}</div>}
       <div className="rel-actions">
-        <button className="ghost" onClick={() => setPicked(null)}>
-          返回
+        <button className="ghost" onClick={() => (onCancel ? onCancel() : setPicked(null))}>
+          {onCancel ? "取消" : "返回"}
         </button>
         <button className="primary" disabled={busy} onClick={insert}>
           插入

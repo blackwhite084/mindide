@@ -868,7 +868,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
       const v = client.state.view;
       if (e.key !== "Escape" || !v) return;
       if ((e.target as HTMLElement).closest("input, textarea, [contenteditable]")) return;
-      if (ui.getMenu() || ui.getDetail() || document.querySelector(".palette")) return;
+      if (ui.getMenu() || ui.getDetail() || document.querySelector(".palette, .skills-panel")) return;
       client.setView(viewOf(v));
     };
     window.addEventListener("keydown", onKey, true);
