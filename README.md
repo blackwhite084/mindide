@@ -55,4 +55,8 @@ npm start          # 同一个端口提供页面和接口：http://localhost:517
 
 ## 许可
 
-本项目采用 [PolyForm Noncommercial 1.0.0](LICENSE)：个人学习、研究、自用等非商业用途免费；商业使用（包括公司内部商用、集成到商业产品或服务）需另行获得授权，请联系作者。
+本项目采用 [GNU AGPL-3.0](LICENSE)：可以自由使用、修改和分发；修改后分发，或者通过网络向他人提供服务时，需要按 AGPL-3.0 公开完整源码。
+
+同时提供商业许可：不便遵守 AGPL-3.0 时（例如闭源修改、集成到商业产品或服务中），可以单独获得商业授权。商业许可请联系作者。
+
+此前发布的版本仍按 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0) 授权。
