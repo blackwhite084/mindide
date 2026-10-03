@@ -1,5 +1,5 @@
-import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { defineTool } from "./activity.ts";
 import { firstLine, type BoardStore } from "./store.ts";
 import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
 import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
@@ -126,6 +126,13 @@ export function createCanvasTools(ctx: ToolContext) {
           { minItems: 1, maxItems: 4 },
         ),
       }),
+      activity: (args) => {
+        const questions = Array.isArray(args.questions) ? args.questions.filter((q) => q?.question) : [];
+        const label = questions.length ? `提问：${questions.map((q) => q.header || q.question).join("、")}` : "提问…";
+        // 多选却没给候选项：工具会报错让 AI 重问，这里不渲染表单
+        if (questions.some((q) => q.multiSelect && !q.options?.length)) return { label };
+        return { label, ask: { questions } };
+      },
       execute: async (toolCallId, { questions }, signal) => {
         const bad = questions.find((q) => q.multiSelect && !q.options?.length);
         if (bad) throw new Error(`「${bad.question}」设了 multiSelect 却没有 options：请给出 2~4 个候选项后重新提问`);
@@ -150,6 +157,7 @@ export function createCanvasTools(ctx: ToolContext) {
     description:
       "查看整棵思维树：每个节点的 id、标题、摘要和标签，缩进表示层级；有分组时按分组分段，有子白板时每个子白板单独一段。传 tag 时只列出带该标签的节点（平铺）。",
     parameters: Type.Object({ tag: Type.Optional(Type.String({ description: "只看带这个标签的节点，如 todo" })) }),
+    activity: () => ({ label: "查看白板" }),
     execute: async (_id, { tag }) => result(ctx.store.outline(400, tag)),
   });
 
@@ -158,6 +166,7 @@ export function createCanvasTools(ctx: ToolContext) {
     label: "读取节点",
     description: "读取一个或多个节点的完整正文",
     parameters: Type.Object({ ids: Type.Array(Type.String(), { description: "节点 id 列表" }) }),
+    activity: ({ ids }, name) => ({ label: `读取 ${(ids ?? []).map((i) => name(i) || i).join("")}`, nodeId: ids?.[0] }),
     execute: async (_id, { ids }) =>
       result(
         ids
@@ -194,6 +203,8 @@ export function createCanvasTools(ctx: ToolContext) {
       side: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right"), Type.Literal("bottom")], { description: SIDE_DESC })),
       ordered: Type.Optional(Type.Boolean({ description: ORDERED_DESC })),
     }),
+    // 流式生成时标题可能还没写出来
+    activity: ({ title }) => ({ label: title ? `新建「${title}」` : "新建节点…" }),
     execute: async (toolCallId, { title, summary, md, parentId, tags, side, ordered }) => {
       const parent = parentOf(ctx, parentId);
       checkCreate(ctx, toolCallId, parent);
@@ -219,6 +230,7 @@ export function createCanvasTools(ctx: ToolContext) {
       summary: Type.String({ description: "一句话说明这个组件展示什么，≤ 40 字，折叠时展示" }),
       code: Type.String({ description: "组件的 HTML 代码" }),
     }),
+    activity: ({ title }) => ({ label: title ? `新建组件「${title}」` : "新建组件…" }),
     execute: async (toolCallId, { title, summary, code, parentId }) => {
       const parent = parentOf(ctx, parentId);
       checkCreate(ctx, toolCallId, parent);
@@ -247,6 +259,7 @@ export function createCanvasTools(ctx: ToolContext) {
       title: Type.Optional(Type.String({ description: "简短标题，≤ 16 字；省略时用模板名称" })),
       summary: Type.Optional(Type.String({ description: "一句话说明，≤ 40 字" })),
     }),
+    activity: ({ template }) => ({ label: template ? `插入组件 ${template}` : "插入组件…" }),
     execute: async (toolCallId, { parentId, template, props, title, summary }) => {
       const { template: t, props: resolved } = resolveTemplate(template, props);
       const parent = parentOf(ctx, parentId);
@@ -311,6 +324,7 @@ export function createCanvasTools(ctx: ToolContext) {
         }),
       ),
     }),
+    activity: ({ id }, name) => ({ label: `修改 ${name(id)}`, nodeId: id }),
     execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state, eject }) => {
       const node = must(ctx, id);
       ctx.guard?.()?.touch(node.id);
@@ -374,6 +388,7 @@ export function createCanvasTools(ctx: ToolContext) {
         Type.Union([Type.Literal("left"), Type.Literal("right"), Type.Literal("bottom"), Type.Literal("auto")], { description: SIDE_DESC }),
       ),
     }),
+    activity: ({ id }, name) => ({ label: `调整 ${name(id)} 的位置`, nodeId: id }),
     execute: async (_id, { id, parentId, side }) => {
       const node = must(ctx, id);
       const target = parentOf(ctx, parentId);
@@ -398,6 +413,7 @@ export function createCanvasTools(ctx: ToolContext) {
       id: Type.String({ description: "父节点 id" }),
       ids: Type.Array(Type.String(), { description: "子节点 id，按新的先后顺序" }),
     }),
+    activity: ({ id }, name) => ({ label: `调整 ${name(id)} 的子节点顺序`, nodeId: id }),
     execute: async (_id, { id, ids }) => {
       const node = must(ctx, id);
       const resolved = ids.map((i) => must(ctx, i).id);
@@ -414,6 +430,7 @@ export function createCanvasTools(ctx: ToolContext) {
     label: "删除节点",
     description: "删除一个节点，它的子节点会上移一级。谨慎使用，仅在用户要求或合并整理后使用。",
     parameters: Type.Object({ id: Type.String() }),
+    activity: ({ id }, name) => ({ label: `删除 ${name(id)}` }),
     execute: async (_id, { id }) => {
       const node = must(ctx, id);
       ctx.guard?.()?.detach(node.id);
@@ -434,6 +451,10 @@ export function createCanvasTools(ctx: ToolContext) {
       bidirectional: Type.Optional(Type.Boolean({ description: "是否双向" })),
       reverseLabel: Type.Optional(Type.String({ description: "双向时 target → source 方向的关系，≤ 8 字" })),
     }),
+    activity: ({ source, target, label, bidirectional, reverseLabel }, name) => {
+      const arrow = bidirectional || reverseLabel ? "↔" : "→";
+      return { label: `关系 ${name(source)} ${arrow} ${name(target)}${label ? `：${label}` : ""}`, nodeId: target };
+    },
     execute: async (_id, { source, target, label, bidirectional, reverseLabel }) => {
       const s = must(ctx, source).id;
       const t = must(ctx, target).id;
@@ -449,6 +470,7 @@ export function createCanvasTools(ctx: ToolContext) {
     label: "删除关系",
     description: "删除两个节点之间的关系线",
     parameters: Type.Object({ source: Type.String(), target: Type.String() }),
+    activity: ({ source, target }, name) => ({ label: `删除关系 ${name(source)} — ${name(target)}` }),
     execute: async (_id, { source, target }) => {
       const e = ctx.store.findEdge(must(ctx, source).id, must(ctx, target).id);
       if (!e) throw new Error("两者之间没有关系线");
@@ -470,6 +492,10 @@ export function createCanvasTools(ctx: ToolContext) {
       title: Type.Optional(Type.String({ description: "分组标题，≤ 12 字；新建时必填" })),
       ids: Type.Optional(Type.Array(Type.String(), { description: "要放进分组的节点 id" })),
       fold: Type.Optional(Type.Boolean({ description: "折叠成一张小卡片（次要内容可以折叠）" })),
+    }),
+    activity: ({ groupId, title, ids }) => ({
+      label: groupId ? `更新分组${title ? `「${title}」` : ""}` : title ? `新建分组「${title}」` : "新建分组…",
+      nodeId: ids?.[0],
     }),
     execute: async (_id, { groupId, title, ids, fold }) => {
       const nodeIds = (ids ?? []).map((id) => must(ctx, id).id);
@@ -499,6 +525,7 @@ export function createCanvasTools(ctx: ToolContext) {
       ids: Type.Optional(Type.Array(Type.String(), { description: "要移出分组的节点 id" })),
       groupId: Type.Optional(Type.String({ description: "要解散的分组 id" })),
     }),
+    activity: ({ ids }, name) => ({ label: ids?.length ? `移出分组 ${ids.map((i) => name(i)).join("")}` : "解散分组" }),
     execute: async (_id, { ids, groupId }) => {
       const g = ctx.guard?.();
       if (g) {
@@ -531,6 +558,18 @@ export function createCanvasTools(ctx: ToolContext) {
       title: Type.Optional(Type.String({ description: "新子白板的标题，≤ 16 字" })),
       boardId: Type.Optional(Type.String({ description: "已有子白板（入口卡片）的 id，或 main" })),
       dissolve: Type.Optional(Type.Boolean({ description: "解散 boardId 这个子白板" })),
+    }),
+    activity: ({ id, title, boardId, dissolve }, name) => ({
+      label: dissolve
+        ? "解散子白板"
+        : id
+          ? `把 ${name(id)} 转为子白板`
+          : title
+            ? `收进子白板「${title}」`
+            : boardId
+              ? `移到子白板 ${name(boardId)}`
+              : "子白板…",
+      nodeId: id ?? boardId,
     }),
     execute: async (_id, { id, ids, title, boardId, dissolve }) => {
       const g = ctx.guard?.();
@@ -589,6 +628,7 @@ export function createCanvasTools(ctx: ToolContext) {
           instructions: Type.String({ description: "详细的任务说明" }),
           contextNodeIds: Type.Optional(Type.Array(Type.String(), { description: "相关节点；新内容默认挂在第一个节点下" })),
         }),
+        activity: ({ title }) => ({ label: `派发任务「${title ?? ""}」` }),
         execute: async (_id, { title, instructions, contextNodeIds }) => {
           ctx.guard?.()?.dispatch();
           const ids = (contextNodeIds ?? []).map((id) => must(ctx, id).id);
@@ -607,6 +647,7 @@ export function createCanvasTools(ctx: ToolContext) {
         description:
           "读取一个技能（固定的工作流程）并按它的流程工作。用户的需求明显符合系统提示里列出的某个技能、而用户没有指定时使用。",
         parameters: Type.Object({ name: Type.String({ description: "技能名" }) }),
+        activity: ({ name }) => ({ label: `使用技能：${name ?? ""}` }),
         execute: async (_id, { name }) => {
           const skill = findSkill(name);
           if (!skill) throw new Error(`技能 ${name} 不存在，可用：${listSkills().map((s) => s.name).join("、") || "（无）"}`);

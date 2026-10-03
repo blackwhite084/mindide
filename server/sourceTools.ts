@@ -1,5 +1,5 @@
-import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { defineTool } from "./activity.ts";
 import type { SourceLibrary } from "./sources.ts";
 
 const text = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
@@ -19,6 +19,7 @@ export function createSourceTools(lib: SourceLibrary) {
       label: "资料清单",
       description: "列出用户提供的参考资料（上传的文件、本地目录如代码库）",
       parameters: Type.Object({}),
+      activity: () => ({ label: "查看资料清单" }),
       execute: async () => text(lib.outline() || "(还没有参考资料)"),
     }),
     defineTool({
@@ -30,6 +31,7 @@ export function createSourceTools(lib: SourceLibrary) {
         path: Type.Optional(Type.String({ description: "子目录（相对路径）" })),
         depth: Type.Optional(Type.Number({ description: "展开层数，默认 2" })),
       }),
+      activity: ({ path }) => ({ label: `查看目录 ${path || "/"}` }),
       execute: async (_id, { source, path, depth }) => text(await lib.tree(must(source), path ?? "", depth ?? 2)),
     }),
     defineTool({
@@ -42,6 +44,7 @@ export function createSourceTools(lib: SourceLibrary) {
         offset: Type.Optional(Type.Number({ description: "起始行号，默认 1" })),
         limit: Type.Optional(Type.Number({ description: "读取行数，默认 200" })),
       }),
+      activity: ({ path, offset }) => ({ label: `阅读 ${path ?? "资料"}${offset && offset > 1 ? `（从第 ${offset} 行）` : ""}` }),
       execute: async (_id, { source, path, offset, limit }) => text(await lib.read(must(source), path, offset, limit)),
     }),
     defineTool({
@@ -52,6 +55,7 @@ export function createSourceTools(lib: SourceLibrary) {
         query: Type.String({ description: "关键词" }),
         source: Type.Optional(Type.String({ description: "只搜某个资料；省略则搜全部" })),
       }),
+      activity: ({ query }) => ({ label: `搜索资料：${query ?? ""}` }),
       execute: async (_id, { query, source }) => text(await lib.search(query, source ? must(source) : undefined)),
     }),
     defineTool({
@@ -64,6 +68,7 @@ export function createSourceTools(lib: SourceLibrary) {
         source: Type.String({ description: "目录资料 id" }),
         command: Type.String({ description: "要执行的命令" }),
       }),
+      activity: ({ command }) => ({ label: `执行：${String(command ?? "").slice(0, 80)}` }),
       execute: async (_id, { source, command }) => text(await lib.bash(must(source), command)),
     }),
   ];

@@ -41,6 +41,7 @@ npm start          # 同一个端口提供页面和接口：http://localhost:517
 
 - `server/agents.ts` 主对话 agent 与调度板任务 agent（pi 会话、事件 → 白板）
 - `server/tools.ts` 画布工具（查看/新建/局部修改/调整层级/关系/派发任务）
+- `server/activity.ts` 工具在对话里的活动描述（「新建「xx」」「搜索：xx」），由每个工具用 `activity` 自己声明
 - `server/drafts.ts` 草稿节点：工具参数流式生成时就先上白板
 - `server/skills.ts` 技能（Agent Skills 格式的 SKILL.md）加载与注入
 - `server/commands.ts` 命令（`server/commands/*.md`）加载、解析 `/名字` 与注入

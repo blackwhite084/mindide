@@ -1,5 +1,5 @@
-import { defineTool } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { defineTool } from "./activity.ts";
 
 /**
  * 直接调用 Exa 的 MCP 接口（无需 key，无状态）。
@@ -49,6 +49,7 @@ export const webSearch = defineTool({
     query: Type.String({ description: "搜索语句，描述理想的网页内容" }),
     numResults: Type.Optional(Type.Number({ description: "结果数量，默认 5" })),
   }),
+  activity: ({ query }) => ({ label: `搜索：${query ?? ""}` }),
   execute: async (_id, { query, numResults }, signal) =>
     text(await callExa("web_search_exa", { query, numResults: numResults ?? 5 }, signal)),
 });
@@ -61,6 +62,7 @@ export const webFetch = defineTool({
     urls: Type.Array(Type.String()),
     maxCharacters: Type.Optional(Type.Number({ description: "每页最多字符数，默认 4000" })),
   }),
+  activity: ({ urls }) => ({ label: `读取网页：${(urls ?? []).map((u) => u.replace(/^https?:\/\//, "")).join(", ")}` }),
   execute: async (_id, { urls, maxCharacters }, signal) =>
     text(await callExa("web_fetch_exa", { urls, maxCharacters: maxCharacters ?? 4000 }, signal)),
 });

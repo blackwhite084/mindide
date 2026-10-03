@@ -18,6 +18,7 @@ import { createSourceTools } from "./sourceTools.ts";
 import type { SourceLibrary } from "./sources.ts";
 import type { Activity, AiBounds, BoardNode, ModelInfo, Task, ThinkingLevel } from "./types.ts";
 import { WEB_TOOLS } from "./web.ts";
+import { describerOf } from "./activity.ts";
 import { findSkill, skillBlock, skillsPrompt, parseSkillCommand } from "./skills.ts";
 import { commandBlock, parseCommand } from "./commands.ts";
 
@@ -120,114 +121,23 @@ async function makeSession(basePrompt: () => string, ctx: ToolContext, sources?:
     customTools,
     tools: customTools.map((t) => t.name),
   });
-  return session;
+  return { session, activityOf: activityFor(ctx.store, customTools) };
 }
 
-function activityOf(store: BoardStore, id: string, tool: string, args: any): Activity {
+type ActivityOf = (id: string, tool: string, args: any) => Activity;
+
+/** 按工具自己声明的 activity 描述一次调用；没有声明的显示工具名 */
+function activityFor(store: BoardStore, tools: { name: string }[]): ActivityOf {
+  const describers = new Map(tools.map((t) => [t.name, describerOf(t)]));
   const name = (nodeId?: string) => {
     const n = nodeId ? store.resolve(nodeId) : undefined;
     return n ? `「${n.title || firstLine(n.md, 16)}」` : "";
   };
-  let label: string = tool;
-  let nodeId: string | undefined;
-  switch (tool) {
-    case "web_search":
-      label = `搜索：${args?.query ?? ""}`;
-      break;
-    case "web_fetch":
-      label = `读取网页：${(args?.urls ?? []).map((u: string) => u.replace(/^https?:\/\//, "")).join(", ")}`;
-      break;
-    case "canvas_list":
-      label = "查看白板";
-      break;
-    case "canvas_read":
-      label = `读取 ${(args?.ids ?? []).map((i: string) => name(i) || i).join("")}`;
-      nodeId = args?.ids?.[0];
-      break;
-    case "canvas_create_node":
-      // 流式生成时标题可能还没写出来
-      label = args?.title ? `新建「${args.title}」` : "新建节点…";
-      break;
-    case "canvas_create_widget":
-      label = args?.title ? `新建组件「${args.title}」` : "新建组件…";
-      break;
-    case "canvas_insert_widget":
-      label = args?.template ? `插入组件 ${args.template}` : "插入组件…";
-      break;
-    case "canvas_edit_node":
-      label = `修改 ${name(args?.id)}`;
-      nodeId = args?.id;
-      break;
-    case "canvas_move_node":
-      label = `调整 ${name(args?.id)} 的位置`;
-      nodeId = args?.id;
-      break;
-    case "canvas_reorder_children":
-      label = `调整 ${name(args?.id)} 的子节点顺序`;
-      nodeId = args?.id;
-      break;
-    case "canvas_delete_node":
-      label = `删除 ${name(args?.id)}`;
-      break;
-    case "canvas_link": {
-      const arrow = args?.bidirectional || args?.reverseLabel ? "↔" : "→";
-      label = `关系 ${name(args?.source)} ${arrow} ${name(args?.target)}${args?.label ? `：${args.label}` : ""}`;
-      nodeId = args?.target;
-      break;
-    }
-    case "canvas_group":
-      label = args?.groupId ? `更新分组${args?.title ? `「${args.title}」` : ""}` : args?.title ? `新建分组「${args.title}」` : "新建分组…";
-      nodeId = args?.ids?.[0];
-      break;
-    case "canvas_subboard":
-      label = args?.dissolve
-        ? "解散子白板"
-        : args?.id
-          ? `把 ${name(args.id)} 转为子白板`
-          : args?.title
-            ? `收进子白板「${args.title}」`
-            : args?.boardId
-              ? `移到子白板 ${name(args.boardId)}`
-              : "子白板…";
-      nodeId = args?.id ?? args?.boardId;
-      break;
-    case "canvas_ungroup":
-      label = args?.ids?.length ? `移出分组 ${args.ids.map((i: string) => name(i)).join("")}` : "解散分组";
-      break;
-    case "canvas_unlink":
-      label = `删除关系 ${name(args?.source)} — ${name(args?.target)}`;
-      break;
-    case "dispatch_task":
-      label = `派发任务「${args?.title ?? ""}」`;
-      break;
-    case "use_skill":
-      label = `使用技能：${args?.name ?? ""}`;
-      break;
-    case "ask_user": {
-      const questions = Array.isArray(args?.questions) ? args.questions.filter((q: any) => q?.question) : [];
-      label = questions.length ? `提问：${questions.map((q: any) => q.header || q.question).join("、")}` : "提问…";
-      // 多选却没给候选项：工具会报错让 AI 重问，这里不渲染表单
-      if (questions.some((q: any) => q.multiSelect && !q.options?.length)) break;
-      return { id, tool, label, status: "running", ask: { questions } };
-    }
-    case "source_list":
-      label = "查看资料清单";
-      break;
-    case "source_tree":
-      label = `查看目录 ${args?.path || "/"}`;
-      break;
-    case "source_read":
-      label = `阅读 ${args?.path ?? "资料"}${args?.offset > 1 ? `（从第 ${args.offset} 行）` : ""}`;
-      break;
-    case "source_search":
-      label = `搜索资料：${args?.query ?? ""}`;
-      break;
-    case "source_bash":
-      label = `执行：${String(args?.command ?? "").slice(0, 80)}`;
-      break;
-  }
-  const resolved = nodeId ? store.resolve(nodeId)?.id : undefined;
-  return { id, tool, label, status: "running", nodeId: resolved };
+  return (id, tool, args) => {
+    const { label, nodeId, ask } = describers.get(tool)?.(args ?? {}, name) ?? { label: tool };
+    if (ask) return { id, tool, label, status: "running", ask };
+    return { id, tool, label, status: "running", nodeId: nodeId ? store.resolve(nodeId)?.id : undefined };
+  };
 }
 
 function resultText(result: any, max = 600): string {
@@ -299,6 +209,7 @@ function boundsBlock(guard: Guard | undefined) {
 /** 主对话：内容写到白板，对话过程写到对话记录 */
 export class MainAgent {
   private session!: AgentSession;
+  private activityOf!: ActivityOf;
   /** 已发送但尚未被模型接收的消息：完整 prompt → 原始输入 */
   private pending = new Map<string, Pending>();
   private focus: string[] = [];
@@ -337,7 +248,7 @@ export class MainAgent {
         this.tasks.run(title, instructions, ids.length ? ids : this.focus, view(), this.guard && { bounds: this.guard.bounds, roots: this.guard.roots }),
       skills: true,
     };
-    this.session = await makeSession(() => MAIN_PROMPT + skillsPrompt(), ctx, this.sources);
+    ({ session: this.session, activityOf: this.activityOf } = await makeSession(() => MAIN_PROMPT + skillsPrompt(), ctx, this.sources));
     this.session.subscribe((e) => this.onEvent(e));
     const m = this.session.model;
     console.log(`[main] model ${m?.provider}/${m?.id}`);
@@ -543,7 +454,7 @@ export class MainAgent {
         this.drafts.update(tc, e.assistantMessageEvent.type === "toolcall_end");
         const id = this.ensureAi();
         const entry = this.store.getChat(id)!;
-        const next = upsertActivity(entry.activity ?? [], activityOf(this.store, tc.id, tc.name, tc.arguments));
+        const next = upsertActivity(entry.activity ?? [], this.activityOf(tc.id, tc.name, tc.arguments));
         if (next !== entry.activity) this.store.updateChat(id, { activity: next });
         break;
       }
@@ -557,7 +468,7 @@ export class MainAgent {
         const id = this.ensureAi();
         const entry = this.store.getChat(id)!;
         this.store.updateChat(id, {
-          activity: upsertActivity(entry.activity ?? [], activityOf(this.store, e.toolCallId, e.toolName, e.args)),
+          activity: upsertActivity(entry.activity ?? [], this.activityOf(e.toolCallId, e.toolName, e.args)),
         });
         break;
       }
@@ -620,7 +531,7 @@ export class TaskRunner {
       guard,
       claimDraft: (id) => drafts.claim(id),
     };
-    const session = await makeSession(() => TASK_PROMPT, ctx, this.sources);
+    const { session, activityOf } = await makeSession(() => TASK_PROMPT, ctx, this.sources);
     this.sessions.set(task.id, session);
 
     let lastText = "";
@@ -639,7 +550,7 @@ export class TaskRunner {
           const tc = streamingToolCall(e);
           if (!tc) break;
           drafts.update(tc, e.assistantMessageEvent.type === "toolcall_end");
-          const next = upsertActivity(task.activity, activityOf(this.store, tc.id, tc.name, tc.arguments));
+          const next = upsertActivity(task.activity, activityOf(tc.id, tc.name, tc.arguments));
           if (next !== task.activity) {
             task.activity = next;
             this.store.upsertTask(task);
@@ -647,7 +558,7 @@ export class TaskRunner {
           break;
         }
         case "tool_execution_start":
-          task.activity = upsertActivity(task.activity, activityOf(this.store, e.toolCallId, e.toolName, e.args));
+          task.activity = upsertActivity(task.activity, activityOf(e.toolCallId, e.toolName, e.args));
           task.log += "\n\n";
           this.store.upsertTask(task);
           break;
