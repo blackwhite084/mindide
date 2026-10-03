@@ -84,7 +84,16 @@ export async function resolveModel(key: string | undefined) {
 const thinkingFor = (model: { reasoning?: boolean } | undefined): ThinkingLevel =>
   model?.reasoning ? settings.thinking : "off";
 
-async function makeSession(systemPrompt: () => string, ctx: ToolContext, sources?: SourceLibrary) {
+// 当前本地时间，精确到分；每次取 system prompt 时重新计算
+const nowPrompt = () => {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  const week = "日一二三四五六"[d.getDay()];
+  return `\n\n当前时间：${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}（星期${week}）`;
+};
+
+async function makeSession(basePrompt: () => string, ctx: ToolContext, sources?: SourceLibrary) {
+  const systemPrompt = () => basePrompt() + nowPrompt();
   const loader = new DefaultResourceLoader({
     cwd: process.cwd(),
     agentDir: getAgentDir(),
