@@ -41,6 +41,36 @@ export interface AskState {
 
 export type EditField = "md" | "summary";
 
+/** 修改者：谁做的这次改动 */
+export interface Actor {
+  kind: "user" | "ai" | "task" | "widget" | "system";
+  /** 显示名：你 / AI / 任务「xx」 / 组件「xx」 */
+  name: string;
+  /** 经由什么操作：撤销、重做、回到版本、导入…… */
+  via?: string;
+  /** 属于哪一轮：对话里用户那条消息的 id，或后台任务 id */
+  turn?: string;
+}
+
+/**
+ * 变更日志里的一条：一个节点 / 关系线 / 分组的一次创建、修改或删除。
+ * before / after 只含变化了的字段（创建时只有 after，删除时只有 before，都是全部字段）
+ */
+export interface Change {
+  seq: number;
+  at: number;
+  actor: Actor;
+  entity: "node" | "edge" | "group";
+  op: "create" | "update" | "delete";
+  id: string;
+  /** 当时的名字：节点 / 分组标题，关系线是「甲 → 乙」；删除之后也能看出是什么 */
+  title: string;
+  /** 涉及的节点：节点自己；关系线的两端 */
+  refs: string[];
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+}
+
 export interface LastEdit {
   field: EditField;
   before: string;
@@ -348,6 +378,8 @@ export type ServerMsg =
   | { type: "boards"; boards: BoardMeta[]; current: string }
   | { type: "sources"; sources: Source[] }
   | { type: "version:board"; id: string; board: Board }
+  /** 一个节点的修改记录（只发给请求的连接），新的在前 */
+  | { type: "changes"; id: string; changes: Change[] }
   /** widget:write 的结果（只发给发起的连接）；创建节点时 result 是新节点 id */
   | { type: "widget:reply"; req: string; ok: boolean; result?: string; error?: string }
   | { type: "recentDirs"; dirs: { path: string; name: string; lastUsed: number }[] }
@@ -418,6 +450,8 @@ export type ClientMsg =
   | { type: "version:save"; label?: string }
   /** 取某个版本的白板快照（用于对比），只回给请求方 */
   | { type: "version:get"; id: string }
+  /** 查看一个节点的修改记录 */
+  | { type: "changes:get"; id: string }
   /** 把对比中发现被删除的节点恢复回来 */
   | { type: "node:restore"; node: BoardNode }
   | { type: "undo" }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardNode } from "../../server/types.ts";
-import { summaryOf, type ClientState } from "./client.ts";
+import { client, summaryOf, type ClientState } from "./client.ts";
+import { ChangeList } from "./ChangeList.tsx";
 import { Markdown } from "./MdNode.tsx";
 import { ui } from "./ui.ts";
 import { WidgetFrame } from "./WidgetFrame.tsx";
@@ -11,6 +12,7 @@ const titleOf = (n: BoardNode) => n.title || summaryOf(n).slice(0, 16) || "未�
 /** Space 打开的卡片详情弹窗：大窗口看全文；←→ 切换同级，↑ 父节点，↓ 子节点，Esc / Space 关闭 */
 export function CardDetail({ state }: { state: ClientState }) {
   const id = useSyncExternalStore(ui.subscribeDetail, ui.getDetail);
+  const history = useSyncExternalStore(ui.subscribeDetail, ui.getDetailHistory);
   const node = id ? state.nodes.get(id) : undefined;
   const [runKey, setRunKey] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -23,6 +25,11 @@ export function CardDetail({ state }: { state: ClientState }) {
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
   }, [id]);
+
+  // 展开修改记录时取一次；节点又被改了就重新取
+  useEffect(() => {
+    if (id && history) client.loadChanges(id);
+  }, [id, history, node]);
 
   const siblings = node
     ? [...state.nodes.values()].filter((n) => n.parentId === node.parentId && !n.draft).sort((a, b) => a.createdAt - b.createdAt)
@@ -96,6 +103,9 @@ export function CardDetail({ state }: { state: ClientState }) {
                 ↻
               </button>
             )}
+            <button className={`ghost ${history ? "on" : ""}`} title="谁在什么时候改了它" onClick={() => ui.setDetailHistory(!history)}>
+              记录
+            </button>
             <button className="ghost" title="在画布上定位" onClick={() => locate(node)}>
               定位
             </button>
@@ -140,6 +150,12 @@ export function CardDetail({ state }: { state: ClientState }) {
                   <span className="detail-child-sub">{summaryOf(c)}</span>
                 </button>
               ))}
+            </div>
+          )}
+          {history && (
+            <div className="detail-children">
+              <div className="detail-label">修改记录</div>
+              {state.changes?.id === node.id ? <ChangeList changes={state.changes.list} nodes={state.nodes} /> : <div className="muted">加载中…</div>}
             </div>
           )}
         </div>

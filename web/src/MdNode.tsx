@@ -43,7 +43,7 @@ export type MdFlowNode = Node<
   "md"
 >;
 
-function DiffText({ segs, frame, still }: { segs: Seg[]; frame?: Frame; still?: boolean }) {
+export function DiffText({ segs, frame, still }: { segs: Seg[]; frame?: Frame; still?: boolean }) {
   return (
     <div className={`diff-text ${frame?.phase === "fade" ? "fading" : ""}`}>
       {segs.map((s, i) => {

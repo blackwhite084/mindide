@@ -528,6 +528,23 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 .detail-foot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); font-size: 12px; }
 .detail-foot .muted { flex: 1; text-align: center; }
 .detail-foot button { max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.detail-title-row .ghost.on { color: var(--accent); background: rgba(122, 162, 247, 0.12); }
+
+/* 修改记录 */
+.change-list { display: flex; flex-direction: column; gap: 8px; }
+.change { padding: 6px 10px; background: var(--node); border-left: 2px solid var(--line); font-size: 12.5px; }
+.change.create { border-left-color: var(--ai); }
+.change.delete { border-left-color: #f7768e; }
+.change-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.change-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.change-actor { font-weight: 600; }
+.change-actor.user { color: var(--accent); }
+.change-actor.ai, .change-actor.task { color: var(--ai); }
+.change-actor.widget { color: #bb9af7; }
+.change-title { color: var(--muted); overflow-wrap: anywhere; }
+.change-field { display: flex; gap: 8px; margin-top: 4px; line-height: 1.5; }
+.change-key { flex: none; color: var(--muted); min-width: 4em; }
+.change-field > span:last-child, .change-field .diff-text { overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
 
 /* ---------- 顶栏菜单 ---------- */
 .brand-sep { color: var(--line-2); font-weight: 400; margin: 0 2px; }

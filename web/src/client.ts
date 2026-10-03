@@ -9,6 +9,7 @@ import type {
   BoardEdge,
   BoardGroup,
   BoardNode,
+  Change,
   ChatEntry,
   ClientMsg,
   ConversationMeta,
@@ -56,6 +57,8 @@ export interface ClientState {
   recentDirs: { path: string; name: string; lastUsed: number }[];
   /** 正在对比的历史版本 */
   compare: { id: string; label: string; board: Board } | null;
+  /** 最近一次请求的节点修改记录，新的在前 */
+  changes: { id: string; list: Change[] } | null;
 }
 
 type Listener = () => void;
@@ -87,6 +90,7 @@ class Client {
     thinking: "low",
     sources: [],
     compare: null,
+    changes: null,
     recentDirs: [],
   };
   private listeners = new Set<Listener>();
@@ -151,6 +155,9 @@ class Client {
         else call?.reject(new Error(msg.error ?? "操作失败"));
         break;
       }
+      case "changes":
+        this.set({ changes: { id: msg.id, list: msg.changes } });
+        break;
       case "version:board": {
         const meta = s.versions.find((v) => v.id === msg.id);
         this.set({ compare: { id: msg.id, label: meta?.label ?? "历史版本", board: msg.board } });
@@ -360,6 +367,10 @@ class Client {
     this.editRequest = `group:${id}`;
     this.send({ type: "group:create", id, title: "新分组", nodeIds, scope: this.state.view, ...(pos ?? {}) });
     return id;
+  }
+
+  loadChanges(id: string) {
+    this.send({ type: "changes:get", id });
   }
 
   startCompare(versionId: string) {

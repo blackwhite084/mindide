@@ -173,6 +173,9 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
       if (v) send({ type: "version:board", id: v.id, board: v.board });
       return;
     }
+    case "changes:get":
+      send({ type: "changes", id: msg.id, changes: ws.changes.forNode(msg.id) });
+      return;
     case "boards:switch":
       if (!boards.has(msg.id)) return;
       boards.switchTo(msg.id);

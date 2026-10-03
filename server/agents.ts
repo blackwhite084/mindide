@@ -19,6 +19,7 @@ import type { SourceLibrary } from "./sources.ts";
 import type { Activity, AiBounds, BoardNode, ModelInfo, Task, ThinkingLevel } from "./types.ts";
 import { WEB_TOOLS } from "./web.ts";
 import { describerOf } from "./activity.ts";
+import type { ChangeLog } from "./changes.ts";
 import { findSkill, skillBlock, skillsPrompt, parseSkillCommand } from "./skills.ts";
 import { commandBlock, parseCommand } from "./commands.ts";
 
@@ -216,6 +217,8 @@ export class MainAgent {
   /** 用户所在的子白板（undefined 为主白板）：新主题默认放在这里 */
   private view: string | undefined;
   private aiEntry: string | undefined;
+  /** 当前这一轮：用户那条消息在对话记录里的 id，记进变更日志 */
+  private turn: string | undefined;
   /** 当前这条消息的改动范围 */
   private guard: Guard | undefined;
   private runLabel: string | undefined;
@@ -229,6 +232,7 @@ export class MainAgent {
     private store: BoardStore,
     private tasks: TaskRunner,
     private sources?: SourceLibrary,
+    private changes?: ChangeLog,
   ) {}
 
   async init() {
@@ -238,7 +242,8 @@ export class MainAgent {
     this.drafts = new DraftTracker(this.store, defaultParent, view, guard);
     const ctx: ToolContext = {
       store: this.store,
-      by: "AI",
+      actor: () => ({ kind: "ai", name: "AI", ...(this.turn ? { turn: this.turn } : {}) }),
+      changes: this.changes,
       defaultParent,
       view,
       guard,
@@ -393,6 +398,7 @@ export class MainAgent {
     this.view = undefined;
     this.guard = undefined;
     this.aiEntry = undefined;
+    this.turn = undefined;
     this.runLabel = undefined;
     this.store.emit({ type: "queue", queue: this.queueState() });
   }
@@ -436,7 +442,7 @@ export class MainAgent {
         // 在消息真正开始处理时才记下已有内容（排队期间白板可能还在变）
         this.guard = makeGuard(this.store, p?.bounds, this.focus, p?.view && this.store.get(p.view)?.subboard ? p.view : undefined);
         this.runLabel ??= firstLine(text, 30);
-        this.store.addChat({ role: "user", text, contextNodeIds: this.focus, ...(p?.bounds ? { bounds: p.bounds } : {}) });
+        this.turn = this.store.addChat({ role: "user", text, contextNodeIds: this.focus, ...(p?.bounds ? { bounds: p.bounds } : {}) }).id;
         break;
       }
       case "message_update": {
@@ -494,6 +500,7 @@ export class TaskRunner {
   constructor(
     private store: BoardStore,
     private sources?: SourceLibrary,
+    private changes?: ChangeLog,
   ) {}
 
   /** limit：从对话派发时继承的改动范围 */
@@ -525,7 +532,8 @@ export class TaskRunner {
     const drafts = new DraftTracker(this.store, () => anchor, scope, guard);
     const ctx: ToolContext = {
       store: this.store,
-      by: `任务「${task.title}」`,
+      actor: () => ({ kind: "task", name: `任务「${task.title}」`, turn: task.id }),
+      changes: this.changes,
       defaultParent: () => anchor,
       view: scope,
       guard,

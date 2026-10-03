@@ -5,11 +5,15 @@ import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.
 import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
 import { resolveProps } from "./widgetTemplates.ts";
 import type { Guard, Write } from "./bounds.ts";
+import { asActor, changeText, type ChangeLog } from "./changes.ts";
+import type { Actor } from "./types.ts";
 
 export interface ToolContext {
   store: BoardStore;
-  /** 修改者标识，显示在“已修改”里 */
-  by: string;
+  /** 修改者：记进变更日志，名字显示在“已修改”里 */
+  actor: () => Actor;
+  /** 变更日志：canvas_history 查询用 */
+  changes?: ChangeLog;
   /** 新建节点未指定 parentId 时的默认父节点（通常是用户选中的节点） */
   defaultParent: () => string | null;
   /** 用户所在的子白板（undefined 为主白板）：没有选中节点时新主题放在这里 */
@@ -80,7 +84,7 @@ type CanvasToolDef<P extends TSchema, D> = ToolDef<P, D> & {
   writes: "none" | ((args: ToolArgs<P>) => Write[]);
 };
 
-/** 画布工具：执行前先检查 writes；越界时连同已经放上白板的草稿一起撤掉 */
+/** 画布工具：执行前先检查 writes；越界时连同已经放上白板的草稿一起撤掉。执行期间的改动记在 ctx.actor 名下 */
 function canvasTool<P extends TSchema, D = unknown>(ctx: ToolContext, { writes, execute, ...def }: CanvasToolDef<P, D>) {
   return defineTool<P, D>({
     ...def,
@@ -95,7 +99,7 @@ function canvasTool<P extends TSchema, D = unknown>(ctx: ToolContext, { writes, 
           throw e;
         }
       }
-      return execute(toolCallId, args, signal, onUpdate, extCtx);
+      return asActor(ctx.actor(), () => execute(toolCallId, args, signal, onUpdate, extCtx));
     },
   });
 }
@@ -226,6 +230,30 @@ export function createCanvasTools(ctx: ToolContext) {
           })
           .join("\n\n"),
       ),
+  });
+
+  const history = tool({
+    name: "canvas_history",
+    label: "修改记录",
+    description:
+      "查看一个节点的修改记录（新的在前）：谁（用户 / AI / 后台任务 / 组件）在什么时候新建、修改、删除了它，改了哪些字段，以及连到它的关系线的变化。" +
+      "用于回答「这是谁改的」「之前是什么样」，或者在恢复、撤回某次改动前先看清楚原来的内容。",
+    parameters: Type.Object({
+      id: Type.String({ description: "节点 id（已删除的节点也可以查）" }),
+      limit: Type.Optional(Type.Number({ description: "最多返回几条，默认 20" })),
+    }),
+    activity: ({ id }, name) => ({ label: `查看 ${name(id) || id} 的修改记录`, nodeId: id }),
+    writes: "none",
+    execute: async (_id, { id, limit }) => {
+      if (!ctx.changes) throw new Error("没有修改记录");
+      const full = ctx.store.resolve(id)?.id ?? id;
+      const list = ctx.changes.forNode(full, limit ?? 20);
+      const name = (nid: string) => {
+        const n = ctx.store.get(nid);
+        return n ? `[${n.id}]「${n.title || firstLine(n.md, 16)}」` : `[${nid}]`;
+      };
+      return result(list.length ? list.map((c) => changeText(c, name)).join("\n") : `节点 ${id} 没有修改记录`, ctx.store.get(full)?.id);
+    },
   });
 
   const create = tool({
@@ -406,13 +434,13 @@ export function createCanvasTools(ctx: ToolContext) {
         next = next.replace(e.old, () => e.new);
       }
       if (title !== undefined && title !== node.title) ctx.store.updateNode(node.id, { title });
-      if (summary !== undefined) ctx.store.editNode(node.id, summary, ctx.by, "summary");
+      if (summary !== undefined) ctx.store.editNode(node.id, summary, ctx.actor().name, "summary");
       if (next === node.md) {
         if (eject) return result(`已把组件 ${node.id} 转为自定义组件，用 canvas_read 查看代码后再修改`, node.id);
         if (nextProps) return result(`已修改组件 ${node.id} 的参数，${await widgetReport(ctx, node.id)}`, node.id);
         return result(state ? `已修改组件 ${node.id} 的状态` : `已修改节点 ${node.id}`, node.id);
       }
-      ctx.store.editNode(node.id, next, ctx.by);
+      ctx.store.editNode(node.id, next, ctx.actor().name);
       if (node.kind !== "widget") return result(`已修改节点 ${node.id}`, node.id);
       // 展开才会运行，也让用户看到改动的效果
       if (!node.open) ctx.store.updateNode(node.id, { open: true });
@@ -649,7 +677,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const tools = [list, read, create, createWidget, insertWidget, edit, move, reorder, del, link, unlink, group, ungroup, subboard, askUser()];
+  const tools = [list, read, history, create, createWidget, insertWidget, edit, move, reorder, del, link, unlink, group, ungroup, subboard, askUser()];
 
   if (ctx.dispatch) {
     const dispatch = ctx.dispatch;

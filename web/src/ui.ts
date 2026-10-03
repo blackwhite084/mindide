@@ -19,6 +19,8 @@ const editListeners = new Set<(id: string) => void>();
 let menu: MenuState | null = null;
 const detailListeners = new Set<Fn>();
 let detailId: string | null = null;
+/** 详情弹窗里展开修改记录；切换节点时保持 */
+let detailHistory = false;
 
 export const ui = {
   /** 定位并选中节点（由画布注册） */
@@ -59,12 +61,19 @@ export const ui = {
   },
   getMenu: () => menu,
 
-  /** 卡片详情弹窗：传 null 关闭 */
-  openDetail(id: string | null) {
-    if (detailId === id) return;
+  /** 卡片详情弹窗：传 null 关闭；history 为 true 时直接展开修改记录 */
+  openDetail(id: string | null, history?: boolean) {
+    const nextHistory = id === null ? false : (history ?? detailHistory);
+    if (detailId === id && detailHistory === nextHistory) return;
     detailId = id;
+    detailHistory = nextHistory;
     for (const fn of detailListeners) fn();
   },
+  setDetailHistory(on: boolean) {
+    detailHistory = on;
+    for (const fn of detailListeners) fn();
+  },
+  getDetailHistory: () => detailHistory,
   subscribeDetail(fn: Fn) {
     detailListeners.add(fn);
     return () => {

@@ -602,6 +602,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
           { label: "让 AI 改这个节点…", hint: "推荐", onClick: () => ui.askAI(id, titleOf(n)) },
           { sep: true },
           { label: "查看详情", hint: "Space", onClick: () => ui.openDetail(id) },
+          { label: "修改记录", hint: "谁改的", onClick: () => ui.openDetail(id, true) },
           ...(hasBody(n) && detail === "summary"
             ? [
                 {
