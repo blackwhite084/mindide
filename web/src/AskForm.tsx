@@ -62,8 +62,9 @@ export function AskForm({ id, ask, live }: { id: string; ask: AskState; live: bo
           <div key={i} className="ask-item">
             <div className="ask-q">
               {q.header && <span className="ask-tag">{q.header}</span>}
-              {q.question}
-              {q.multiSelect && <span className="muted">（可多选）</span>}
+              {/* AI 有时自己在问题里写了「（可多选）」，去掉免得重复 */}
+              {q.multiSelect && options.length > 0 ? q.question.replace(/\s*[（(]可多选[）)]\s*$/, "") : q.question}
+              {q.multiSelect && options.length > 0 && <span className="muted">（可多选）</span>}
             </div>
             {options.length > 0 && (
               <div className="ask-options">

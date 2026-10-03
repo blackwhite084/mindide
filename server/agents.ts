@@ -197,6 +197,8 @@ function activityOf(store: BoardStore, id: string, tool: string, args: any): Act
     case "ask_user": {
       const questions = Array.isArray(args?.questions) ? args.questions.filter((q: any) => q?.question) : [];
       label = questions.length ? `提问：${questions.map((q: any) => q.header || q.question).join("、")}` : "提问…";
+      // 多选却没给候选项：工具会报错让 AI 重问，这里不渲染表单
+      if (questions.some((q: any) => q.multiSelect && !q.options?.length)) break;
       return { id, tool, label, status: "running", ask: { questions } };
     }
     case "source_list":

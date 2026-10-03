@@ -105,6 +105,7 @@ export function createCanvasTools(ctx: ToolContext) {
       description:
         "向用户提问并等待回答：需求有歧义、有几个方向需要用户拍板、缺少只有用户知道的信息时使用。" +
         "一次可以问 1~4 个问题，每个问题可以给 2~4 个候选项（单选或多选），用户也总能自己输入回答；没有合适候选项时省略 options，让用户直接输入。" +
+        "multiSelect 必须和 options 一起用；界面会自动标注「可多选」，不要在问题里自己写。" +
         "能合理假设的小事不要问，直接做。",
       parameters: Type.Object({
         questions: Type.Array(
@@ -126,6 +127,8 @@ export function createCanvasTools(ctx: ToolContext) {
         ),
       }),
       execute: async (toolCallId, { questions }, signal) => {
+        const bad = questions.find((q) => q.multiSelect && !q.options?.length);
+        if (bad) throw new Error(`「${bad.question}」设了 multiSelect 却没有 options：请给出 2~4 个候选项后重新提问`);
         const answers = await ctx.store.waitAnswer(toolCallId, signal);
         const text = answers
           ? "用户的回答：\n" +
