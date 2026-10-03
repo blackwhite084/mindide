@@ -1,10 +1,10 @@
-import { Type } from "typebox";
-import { defineTool } from "./activity.ts";
+import { Type, type TSchema } from "typebox";
+import { defineTool, type ToolArgs, type ToolDef } from "./activity.ts";
 import { firstLine, type BoardStore } from "./store.ts";
 import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
 import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
 import { resolveProps } from "./widgetTemplates.ts";
-import type { Guard } from "./bounds.ts";
+import type { Guard, Write } from "./bounds.ts";
 
 export interface ToolContext {
   store: BoardStore;
@@ -70,17 +70,34 @@ function topicPlace(ctx: ToolContext, parent: string | null) {
   return focus ? { groupId: ctx.store.groupOf(focus), scope: ctx.store.scopeOf(focus) } : { scope: ctx.view?.() };
 }
 
-/** 新建前检查范围；越界时连同已经放上白板的草稿一起撤掉 */
-function checkCreate(ctx: ToolContext, toolCallId: string, parent: string | null) {
-  const g = ctx.guard?.();
-  if (!g) return;
-  try {
-    g.create(parent, parent ? undefined : topicPlace(ctx, null).scope);
-  } catch (e) {
-    const draft = ctx.claimDraft?.(toolCallId);
-    if (draft) ctx.store.deleteNode(draft);
-    throw e;
-  }
+/** 新建节点这一项改动 */
+function createWrite(ctx: ToolContext, parent: string | null): Write {
+  return { op: "create", parent, scope: parent ? undefined : topicPlace(ctx, null).scope };
+}
+
+type CanvasToolDef<P extends TSchema, D> = ToolDef<P, D> & {
+  /** 会改动白板的哪些地方，执行前统一按改动范围检查；只读的工具写 "none" */
+  writes: "none" | ((args: ToolArgs<P>) => Write[]);
+};
+
+/** 画布工具：执行前先检查 writes；越界时连同已经放上白板的草稿一起撤掉 */
+function canvasTool<P extends TSchema, D = unknown>(ctx: ToolContext, { writes, execute, ...def }: CanvasToolDef<P, D>) {
+  return defineTool<P, D>({
+    ...def,
+    execute: (toolCallId, args, signal, onUpdate, extCtx) => {
+      const g = ctx.guard?.();
+      if (g && writes !== "none") {
+        try {
+          for (const w of writes(args)) g.check(w);
+        } catch (e) {
+          const draft = ctx.claimDraft?.(toolCallId);
+          if (draft) ctx.store.deleteNode(draft);
+          throw e;
+        }
+      }
+      return execute(toolCallId, args, signal, onUpdate, extCtx);
+    },
+  });
 }
 
 /** 子白板的入口卡片 */
@@ -97,9 +114,31 @@ function mustGroup(ctx: ToolContext, id: string) {
 }
 
 export function createCanvasTools(ctx: ToolContext) {
+  const tool = <P extends TSchema, D = unknown>(def: CanvasToolDef<P, D>) => canvasTool(ctx, def);
+
+  // 参数校验在 writes 和 execute 里都会调用：参数有错时先报参数，再查范围
+  const moveTarget = (id: string, parentId: string) => {
+    const node = must(ctx, id);
+    const target = parentOf(ctx, parentId);
+    if (target && (target === node.id || ctx.store.isDescendant(target, node.id))) {
+      throw new Error("不能挂到自己的子孙节点下");
+    }
+    if (target && ctx.store.scopeOf(target) !== ctx.store.scopeOf(node.id) && ctx.store.isInside(target, node.id)) {
+      throw new Error("不能挂进自己这个子白板里面");
+    }
+    return { node, target };
+  };
+  const reorderTarget = (id: string, ids: string[]) => {
+    const node = must(ctx, id);
+    const resolved = ids.map((i) => must(ctx, i).id);
+    const bad = resolved.find((i) => ctx.store.get(i)?.parentId !== node.id);
+    if (bad) throw new Error(`节点 ${bad} 不是 ${node.id} 的子节点`);
+    return { node, resolved };
+  };
+
   /** 向用户提问，等用户在对话里回答后才返回 */
   const askUser = () =>
-    defineTool({
+    tool({
       name: "ask_user",
       label: "提问",
       description:
@@ -133,6 +172,7 @@ export function createCanvasTools(ctx: ToolContext) {
         if (questions.some((q) => q.multiSelect && !q.options?.length)) return { label };
         return { label, ask: { questions } };
       },
+      writes: "none",
       execute: async (toolCallId, { questions }, signal) => {
         const bad = questions.find((q) => q.multiSelect && !q.options?.length);
         if (bad) throw new Error(`「${bad.question}」设了 multiSelect 却没有 options：请给出 2~4 个候选项后重新提问`);
@@ -151,22 +191,24 @@ export function createCanvasTools(ctx: ToolContext) {
       },
     });
 
-  const list = defineTool({
+  const list = tool({
     name: "canvas_list",
     label: "查看白板",
     description:
       "查看整棵思维树：每个节点的 id、标题、摘要和标签，缩进表示层级；有分组时按分组分段，有子白板时每个子白板单独一段。传 tag 时只列出带该标签的节点（平铺）。",
     parameters: Type.Object({ tag: Type.Optional(Type.String({ description: "只看带这个标签的节点，如 todo" })) }),
     activity: () => ({ label: "查看白板" }),
+    writes: "none",
     execute: async (_id, { tag }) => result(ctx.store.outline(400, tag)),
   });
 
-  const read = defineTool({
+  const read = tool({
     name: "canvas_read",
     label: "读取节点",
     description: "读取一个或多个节点的完整正文",
     parameters: Type.Object({ ids: Type.Array(Type.String(), { description: "节点 id 列表" }) }),
     activity: ({ ids }, name) => ({ label: `读取 ${(ids ?? []).map((i) => name(i) || i).join("")}`, nodeId: ids?.[0] }),
+    writes: "none",
     execute: async (_id, { ids }) =>
       result(
         ids
@@ -186,7 +228,7 @@ export function createCanvasTools(ctx: ToolContext) {
       ),
   });
 
-  const create = defineTool({
+  const create = tool({
     name: "canvas_create_node",
     label: "新建节点",
     description:
@@ -205,9 +247,9 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     // 流式生成时标题可能还没写出来
     activity: ({ title }) => ({ label: title ? `新建「${title}」` : "新建节点…" }),
+    writes: ({ parentId }) => [createWrite(ctx, parentOf(ctx, parentId))],
     execute: async (toolCallId, { title, summary, md, parentId, tags, side, ordered }) => {
       const parent = parentOf(ctx, parentId);
-      checkCreate(ctx, toolCallId, parent);
       const draftId = ctx.claimDraft?.(toolCallId);
       if (draftId) {
         ctx.store.updateNode(draftId, { title, summary, md, parentId: parent, draft: false, ...(tags ? { tags } : {}), ...(side ? { side } : {}), ...(ordered ? { ordered } : {}) });
@@ -218,7 +260,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const createWidget = defineTool({
+  const createWidget = tool({
     name: "canvas_create_widget",
     label: "新建组件",
     description: `在思维树上新建一个组件节点：一段自己写的 HTML/CSS/JS，在白板上直接运行，用于图表、SVG 插图、流程/结构示意、交互演示、小计算器、白板内容的自定义可视化等文字说不清的内容。\n${WIDGET_GUIDE}`,
@@ -231,9 +273,9 @@ export function createCanvasTools(ctx: ToolContext) {
       code: Type.String({ description: "组件的 HTML 代码" }),
     }),
     activity: ({ title }) => ({ label: title ? `新建组件「${title}」` : "新建组件…" }),
+    writes: ({ parentId }) => [createWrite(ctx, parentOf(ctx, parentId))],
     execute: async (toolCallId, { title, summary, code, parentId }) => {
       const parent = parentOf(ctx, parentId);
-      checkCreate(ctx, toolCallId, parent);
       const init = { kind: "widget" as const, title, summary, md: code, parentId: parent, open: true };
       const draftId = ctx.claimDraft?.(toolCallId);
       let id: string;
@@ -245,7 +287,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const insertWidget = defineTool({
+  const insertWidget = tool({
     name: "canvas_insert_widget",
     label: "插入组件",
     description:
@@ -260,10 +302,11 @@ export function createCanvasTools(ctx: ToolContext) {
       summary: Type.Optional(Type.String({ description: "一句话说明，≤ 40 字" })),
     }),
     activity: ({ template }) => ({ label: template ? `插入组件 ${template}` : "插入组件…" }),
-    execute: async (toolCallId, { parentId, template, props, title, summary }) => {
+    // 模板不存在、参数不对时先报这个，再查范围
+    writes: ({ parentId, template, props }) => (resolveTemplate(template, props), [createWrite(ctx, parentOf(ctx, parentId))]),
+    execute: async (_id, { parentId, template, props, title, summary }) => {
       const { template: t, props: resolved } = resolveTemplate(template, props);
       const parent = parentOf(ctx, parentId);
-      checkCreate(ctx, toolCallId, parent);
       const node = ctx.store.createNode(
         {
           kind: "widget",
@@ -282,7 +325,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const edit = defineTool({
+  const edit = tool({
     name: "canvas_edit_node",
     label: "修改节点",
     description:
@@ -325,9 +368,9 @@ export function createCanvasTools(ctx: ToolContext) {
       ),
     }),
     activity: ({ id }, name) => ({ label: `修改 ${name(id)}`, nodeId: id }),
+    writes: ({ id }) => [{ op: "touch", id: must(ctx, id).id }],
     execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state, eject }) => {
       const node = must(ctx, id);
-      ctx.guard?.()?.touch(node.id);
       if (state && node.kind !== "widget") throw new Error(`节点 ${node.id} 不是组件，没有 state`);
       const template = isTemplate(node);
       if (eject && !template) throw new Error(`节点 ${node.id} 不是模板组件，不需要 eject`);
@@ -377,7 +420,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const move = defineTool({
+  const move = tool({
     name: "canvas_move_node",
     label: "调整结构",
     description: "把节点（连同子树）挂到另一个父节点下，用于整理层级。parentId 传 root 表示变成独立主题。可同时指定放在父节点的哪一边。",
@@ -389,22 +432,18 @@ export function createCanvasTools(ctx: ToolContext) {
       ),
     }),
     activity: ({ id }, name) => ({ label: `调整 ${name(id)} 的位置`, nodeId: id }),
+    writes: ({ id, parentId }) => {
+      const { node, target } = moveTarget(id, parentId);
+      return [{ op: "move", id: node.id, parent: target }];
+    },
     execute: async (_id, { id, parentId, side }) => {
-      const node = must(ctx, id);
-      const target = parentOf(ctx, parentId);
-      if (target && (target === node.id || ctx.store.isDescendant(target, node.id))) {
-        throw new Error("不能挂到自己的子孙节点下");
-      }
-      if (target && ctx.store.scopeOf(target) !== ctx.store.scopeOf(node.id) && ctx.store.isInside(target, node.id)) {
-        throw new Error("不能挂进自己这个子白板里面");
-      }
-      ctx.guard?.()?.move(node.id, target);
+      const { node, target } = moveTarget(id, parentId);
       ctx.store.updateNode(node.id, { parentId: target, ...(side ? { side } : {}) });
       return result(`已移动节点 ${node.id}`, node.id);
     },
   });
 
-  const reorder = defineTool({
+  const reorder = tool({
     name: "canvas_reorder_children",
     label: "调整顺序",
     description:
@@ -414,32 +453,29 @@ export function createCanvasTools(ctx: ToolContext) {
       ids: Type.Array(Type.String(), { description: "子节点 id，按新的先后顺序" }),
     }),
     activity: ({ id }, name) => ({ label: `调整 ${name(id)} 的子节点顺序`, nodeId: id }),
+    writes: ({ id, ids }) => ctx.store.children(reorderTarget(id, ids).node.id).map((c) => ({ op: "touch", id: c.id })),
     execute: async (_id, { id, ids }) => {
-      const node = must(ctx, id);
-      const resolved = ids.map((i) => must(ctx, i).id);
-      const bad = resolved.find((i) => ctx.store.get(i)?.parentId !== node.id);
-      if (bad) throw new Error(`节点 ${bad} 不是 ${node.id} 的子节点`);
-      for (const c of ctx.store.children(node.id)) ctx.guard?.()?.touch(c.id);
+      const { node, resolved } = reorderTarget(id, ids);
       const order = ctx.store.reorderChildren(node.id, resolved) ?? [];
       return result(`已调整顺序：${order.map((c) => c.id).join(" → ")}`, node.id);
     },
   });
 
-  const del = defineTool({
+  const del = tool({
     name: "canvas_delete_node",
     label: "删除节点",
     description: "删除一个节点，它的子节点会上移一级。谨慎使用，仅在用户要求或合并整理后使用。",
     parameters: Type.Object({ id: Type.String() }),
     activity: ({ id }, name) => ({ label: `删除 ${name(id)}` }),
+    writes: ({ id }) => [{ op: "detach", id: must(ctx, id).id }],
     execute: async (_id, { id }) => {
       const node = must(ctx, id);
-      ctx.guard?.()?.detach(node.id);
       ctx.store.deleteNode(node.id);
       return result(`已删除「${node.title || firstLine(node.md)}」`);
     },
   });
 
-  const link = defineTool({
+  const link = tool({
     name: "canvas_link",
     label: "关系",
     description:
@@ -455,32 +491,35 @@ export function createCanvasTools(ctx: ToolContext) {
       const arrow = bidirectional || reverseLabel ? "↔" : "→";
       return { label: `关系 ${name(source)} ${arrow} ${name(target)}${label ? `：${label}` : ""}`, nodeId: target };
     },
+    writes: ({ source, target }) => [{ op: "link", source: must(ctx, source).id, target: must(ctx, target).id }],
     execute: async (_id, { source, target, label, bidirectional, reverseLabel }) => {
       const s = must(ctx, source).id;
       const t = must(ctx, target).id;
-      ctx.guard?.()?.link(s, t);
       const dir = bidirectional || reverseLabel ? "both" : "forward";
       ctx.store.addEdge(s, t, { dir, label, reverseLabel });
       return result("已建立关系", t);
     },
   });
 
-  const unlink = defineTool({
+  const unlink = tool({
     name: "canvas_unlink",
     label: "删除关系",
     description: "删除两个节点之间的关系线",
     parameters: Type.Object({ source: Type.String(), target: Type.String() }),
     activity: ({ source, target }, name) => ({ label: `删除关系 ${name(source)} — ${name(target)}` }),
+    writes: ({ source, target }) => {
+      const e = ctx.store.findEdge(must(ctx, source).id, must(ctx, target).id);
+      return e ? [{ op: "unlink", edgeId: e.id, source: e.source, target: e.target }] : [];
+    },
     execute: async (_id, { source, target }) => {
       const e = ctx.store.findEdge(must(ctx, source).id, must(ctx, target).id);
       if (!e) throw new Error("两者之间没有关系线");
-      ctx.guard?.()?.unlink(e.id, e.source, e.target);
       ctx.store.deleteEdge(e.id);
       return result("已删除关系");
     },
   });
 
-  const group = defineTool({
+  const group = tool({
     name: "canvas_group",
     label: "分组",
     description:
@@ -497,13 +536,12 @@ export function createCanvasTools(ctx: ToolContext) {
       label: groupId ? `更新分组${title ? `「${title}」` : ""}` : title ? `新建分组「${title}」` : "新建分组…",
       nodeId: ids?.[0],
     }),
+    writes: ({ groupId, ids }) => [
+      { op: "layout", what: "动分组", groupId: groupId ? mustGroup(ctx, groupId).id : undefined },
+      ...(ids ?? []).map((id): Write => ({ op: "touch", id: must(ctx, id).id })),
+    ],
     execute: async (_id, { groupId, title, ids, fold }) => {
       const nodeIds = (ids ?? []).map((id) => must(ctx, id).id);
-      const guard = ctx.guard?.();
-      if (guard) {
-        guard.layout("动分组", groupId ? mustGroup(ctx, groupId).id : undefined);
-        for (const id of nodeIds) guard.touch(id);
-      }
       if (!groupId) {
         if (!title) throw new Error("新建分组需要 title");
         const g = ctx.store.createGroup({ title, nodeIds, scope: ctx.view?.() });
@@ -517,7 +555,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const ungroup = defineTool({
+  const ungroup = tool({
     name: "canvas_ungroup",
     label: "移出分组",
     description: "把节点移出分组（变成未分组的主题）；只传 groupId 时解散整个分组，里面的主题保留。",
@@ -526,12 +564,11 @@ export function createCanvasTools(ctx: ToolContext) {
       groupId: Type.Optional(Type.String({ description: "要解散的分组 id" })),
     }),
     activity: ({ ids }, name) => ({ label: ids?.length ? `移出分组 ${ids.map((i) => name(i)).join("")}` : "解散分组" }),
+    writes: ({ ids, groupId }) => [
+      { op: "layout", what: "动分组", groupId: ids?.length || !groupId ? undefined : mustGroup(ctx, groupId).id },
+      ...(ids ?? []).map((id): Write => ({ op: "touch", id: must(ctx, id).id })),
+    ],
     execute: async (_id, { ids, groupId }) => {
-      const g = ctx.guard?.();
-      if (g) {
-        g.layout("动分组", ids?.length || !groupId ? undefined : mustGroup(ctx, groupId).id);
-        for (const id of ids ?? []) g.touch(must(ctx, id).id);
-      }
       if (ids?.length) {
         for (const id of ids) ctx.store.moveToGroup(must(ctx, id).id, null);
         return result(`已移出 ${ids.length} 个节点`);
@@ -542,7 +579,7 @@ export function createCanvasTools(ctx: ToolContext) {
     },
   });
 
-  const subboard = defineTool({
+  const subboard = tool({
     name: "canvas_subboard",
     label: "子白板",
     description:
@@ -571,14 +608,13 @@ export function createCanvasTools(ctx: ToolContext) {
               : "子白板…",
       nodeId: id ?? boardId,
     }),
+    writes: ({ id, ids, boardId, dissolve }) => [
+      ...(dissolve || boardId ? [{ op: "crossBoard" } as const] : []),
+      { op: "layout", what: "动子白板" },
+      ...(ids ?? []).map((i): Write => ({ op: "touch", id: must(ctx, i).id })),
+      ...(id ? [{ op: "detach", id: must(ctx, id).id } as const] : []),
+    ],
     execute: async (_id, { id, ids, title, boardId, dissolve }) => {
-      const g = ctx.guard?.();
-      if (g) {
-        if (dissolve || boardId) g.crossBoard();
-        g.layout("动子白板");
-        for (const i of ids ?? []) g.touch(must(ctx, i).id);
-        if (id) g.detach(must(ctx, id).id);
-      }
       if (dissolve) {
         if (!boardId) throw new Error("解散需要 boardId");
         const b = mustBoard(ctx, boardId);
@@ -618,7 +654,7 @@ export function createCanvasTools(ctx: ToolContext) {
   if (ctx.dispatch) {
     const dispatch = ctx.dispatch;
     tools.push(
-      defineTool({
+      tool({
         name: "dispatch_task",
         label: "派发任务",
         description:
@@ -629,8 +665,8 @@ export function createCanvasTools(ctx: ToolContext) {
           contextNodeIds: Type.Optional(Type.Array(Type.String(), { description: "相关节点；新内容默认挂在第一个节点下" })),
         }),
         activity: ({ title }) => ({ label: `派发任务「${title ?? ""}」` }),
+        writes: () => [{ op: "dispatch" }],
         execute: async (_id, { title, instructions, contextNodeIds }) => {
-          ctx.guard?.()?.dispatch();
           const ids = (contextNodeIds ?? []).map((id) => must(ctx, id).id);
           const taskId = dispatch(title, instructions, ids);
           return result(`已派发任务 ${taskId}，结果会自动出现在白板上`);
@@ -641,13 +677,14 @@ export function createCanvasTools(ctx: ToolContext) {
 
   if (ctx.skills) {
     tools.push(
-      defineTool({
+      tool({
         name: "use_skill",
         label: "使用技能",
         description:
           "读取一个技能（固定的工作流程）并按它的流程工作。用户的需求明显符合系统提示里列出的某个技能、而用户没有指定时使用。",
         parameters: Type.Object({ name: Type.String({ description: "技能名" }) }),
         activity: ({ name }) => ({ label: `使用技能：${name ?? ""}` }),
+        writes: "none",
         execute: async (_id, { name }) => {
           const skill = findSkill(name);
           if (!skill) throw new Error(`技能 ${name} 不存在，可用：${listSkills().map((s) => s.name).join("、") || "（无）"}`);

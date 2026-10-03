@@ -2,6 +2,19 @@
 import type { BoardStore } from "./store.ts";
 import type { AiBounds } from "./types.ts";
 
+/** 工具会做的一项改动，执行前按改动范围检查（id 都是解析后的完整 id） */
+export type Write =
+  /** 新建节点：parent 为 null 表示新主题，scope 是新主题会放进的白板 */
+  | { op: "create"; parent: string | null; scope: string | undefined }
+  /** 修改已有节点 / 删除或转为子白板（子节点会换到别处） */
+  | { op: "touch" | "detach"; id: string }
+  | { op: "move"; id: string; parent: string | null }
+  | { op: "link"; source: string; target: string }
+  | { op: "unlink"; edgeId: string; source: string; target: string }
+  /** 分组、子白板这类整块白板的布局；groupId 是要修改的已有分组 */
+  | { op: "layout"; what: string; groupId?: string }
+  | { op: "crossBoard" | "dispatch" };
+
 export class Guard {
   /** 这一轮开始前就有的内容：保护已有内容时只读 */
   private nodes: Set<string>;
@@ -66,6 +79,30 @@ export class Guard {
     if (!by) return;
     const where = by.id === id ? "已被用户锁定" : `在用户锁定的 ${this.name(by.id)} 里`;
     throw new Error(`${this.name(id)} ${where}，${what}。需要改时在回复里请用户解锁`);
+  }
+
+  /** 检查一项改动，越界时抛出说明 */
+  check(w: Write) {
+    switch (w.op) {
+      case "create":
+        return this.create(w.parent, w.scope);
+      case "touch":
+        return this.touch(w.id);
+      case "detach":
+        return this.detach(w.id);
+      case "move":
+        return this.move(w.id, w.parent);
+      case "link":
+        return this.link(w.source, w.target);
+      case "unlink":
+        return this.unlink(w.edgeId, w.source, w.target);
+      case "layout":
+        return this.layout(w.what, w.groupId);
+      case "crossBoard":
+        return this.crossBoard();
+      case "dispatch":
+        return this.dispatch();
+    }
   }
 
   /** 新建节点：parent 为 null 表示新主题，scope 是新主题会放进的白板 */
