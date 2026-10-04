@@ -87,7 +87,7 @@ function Link({ node: _node, href, ...p }: React.ComponentProps<"a"> & { node?: 
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        client.send({ type: "boards:switch", id });
+        client.openBoard(id);
       }}
     />
   );

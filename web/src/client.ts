@@ -23,6 +23,7 @@ import type {
   WidgetWrite,
 } from "../../server/types.ts";
 import { animator } from "./animator.ts";
+import { ui } from "./ui.ts";
 import { scopeOf } from "../../server/scope.ts";
 
 export interface ClientState {
@@ -101,6 +102,8 @@ class Client {
   private outbox: ClientMsg[] = [];
   /** 新建后需要立即进入编辑状态的节点 */
   editRequest: string | undefined;
+  /** 切到另一块白板后要定位的节点 */
+  private pendingFocus: { board: string; node: string } | undefined;
   /** 等待服务端回复的组件写操作 */
   private widgetCalls = new Map<string, { resolve: (r?: string) => void; reject: (e: Error) => void }>();
   private widgetSeq = 0;
@@ -145,6 +148,7 @@ class Client {
         this.set({ compare: null });
         this.loadBoard(msg.board);
         this.set({ tasks: new Map(msg.tasks.map((t) => [t.id, t])), queue: msg.queue, busy: msg.busy });
+        this.consumeFocus();
         break;
       case "board:replace":
         animator.reset();
@@ -294,6 +298,24 @@ class Client {
       chat: board.chat ?? [],
     });
     this.fixView();
+  }
+
+  /** 打开一块白板，node：打开后定位到的节点 */
+  openBoard(board: string, node?: string) {
+    if (board === this.state.board) {
+      if (node) ui.focusNode(node);
+      return;
+    }
+    this.pendingFocus = node ? { board, node } : undefined;
+    this.send({ type: "boards:switch", id: board });
+  }
+
+  /** 白板内容到了以后定位；等切换白板时的「看全局」镜头先走完 */
+  private consumeFocus() {
+    const f = this.pendingFocus;
+    if (!f || f.board !== this.state.board) return;
+    this.pendingFocus = undefined;
+    if (this.state.nodes.has(f.node)) setTimeout(() => ui.focusNode(f.node), 450);
   }
 
   /** 进入子白板（null 回到主白板） */

@@ -600,7 +600,10 @@ export class TaskRunner {
     if (errorMessage && !lastText) {
       task.status = "error";
       task.log += `\n\n[错误] ${errorMessage}`;
-    } else task.status = "done";
+    } else {
+      task.status = "done";
+      task.summary = lastText.trim();
+    }
     this.store.upsertTask(task);
     this.onFinished?.(task);
   }

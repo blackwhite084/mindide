@@ -11,8 +11,9 @@ import { FileMenu } from "./FileMenu.tsx";
 import { SearchPalette } from "./SearchPalette.tsx";
 import { SkillsPanel } from "./SkillsPanel.tsx";
 import { SourcesPanel } from "./SourcesPanel.tsx";
-import { BoardSwitcher, ModelMenu, NewBoardButton, OrganizeButton, SpaceSwitcher } from "./TopbarMenus.tsx";
+import { BoardSwitcher, DirectionChips, ModelMenu, NewBoardButton, OrganizeButton, SpaceSwitcher } from "./TopbarMenus.tsx";
 import { OutlinePanel } from "./OutlinePanel.tsx";
+import { OrganizeBanner } from "./OrganizeBanner.tsx";
 import { VersionPanel } from "./VersionPanel.tsx";
 
 function Shell() {
@@ -79,6 +80,7 @@ function Shell() {
           <SpaceSwitcher state={state} />
           <span className="brand-sep">/</span>
           <BoardSwitcher state={state} />
+          <DirectionChips state={state} />
           <NewBoardButton />
           <OrganizeButton state={state} />
         </div>
@@ -122,6 +124,7 @@ function Shell() {
       <main className="stage">
         <Canvas state={state} follow={follow} detail={detail} onSelectionChange={onSelectionChange} />
         <CompareBanner state={state} />
+        <OrganizeBanner state={state} />
         {state.nodes.size === 0 && overviewSpace && (
           <div className="empty-board">
             <div className="empty-title">◆ 方向</div>

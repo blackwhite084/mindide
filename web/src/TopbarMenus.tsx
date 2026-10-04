@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { client, type ClientState } from "./client.ts";
 import { ui, type MenuItem } from "./ui.ts";
+import { tagColor } from "./Tags.tsx";
 import type { BoardMeta, SpaceMeta } from "../../server/types.ts";
 
 /** 菜单里的单行输入表单（新建、重命名等） */
@@ -172,7 +173,9 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
     menu.items([
       { title: space ? `「${space.name}」的白板` : "白板" },
       ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space))] : []),
-      ...inSpace.filter((b) => !b.kind).map((b) => item(b, b.name, `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`)),
+      ...inSpace
+        .filter((b) => !b.kind)
+        .map((b) => item(b, b.name, [b.directions?.[0]?.title, `${b.nodeCount} 节点`, ago(b.updatedAt)].filter(Boolean).join(" · "))),
       { sep: true },
       {
         label: "新建白板",
@@ -242,6 +245,35 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
       {current?.kind === "overview" && "◆ "}
       {current?.name ?? "白板"} <span className="caret-down">▾</span>
     </button>
+  );
+}
+
+/** 普通白板上：它属于方向白板里的哪些方向，点击跳过去 */
+export function DirectionChips({ state }: { state: ClientState }) {
+  const current = state.boards.find((b) => b.id === state.board);
+  const space = currentSpace(state);
+  const dirs = current?.directions ?? [];
+  if (current?.kind || !space || !dirs.length) return null;
+  const shown = dirs.slice(0, 2);
+  return (
+    <span className="direction-chips">
+      {shown.map((d) => (
+        <button
+          key={d.id}
+          className="direction-chip"
+          title={`方向白板里的方向${d.status ? `（${d.status}）` : ""}，点击查看`}
+          style={d.status ? { borderColor: tagColor(d.status) } : undefined}
+          onClick={() => client.openBoard(space.overview, d.id)}
+        >
+          ◆ {d.title}
+        </button>
+      ))}
+      {dirs.length > shown.length && (
+        <span className="muted" title={dirs.slice(2).map((d) => d.title).join("、")}>
+          +{dirs.length - shown.length}
+        </span>
+      )}
+    </span>
   );
 }
 

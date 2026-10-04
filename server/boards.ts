@@ -11,6 +11,10 @@ import { Workspace } from "./workspace.ts";
 export const DEFAULT_NAME = "未命名白板";
 export const DEFAULT_SPACE = "默认空间";
 const OVERVIEW_NAME = "方向";
+/** 方向白板正文里指向其他白板的链接：[白板名](#board=id) */
+const BOARD_LINK = /\(#board=([\w-]+)\)/g;
+const STATUS_TAGS = new Set(["萌芽", "升温", "持续", "冷却", "临时"]);
+type Directions = NonNullable<BoardMeta["directions"]>;
 
 /** 空间的持久化记录 */
 export interface SpaceRecord extends Omit<SpaceMeta, "organizing"> {
@@ -92,9 +96,38 @@ export class BoardManager {
   }
 
   list(): BoardMeta[] {
+    const directions = new Map(this.spaceList.flatMap((s) => [...this.directionsIn(s.overview)]));
     return this.index.boards
-      .map((b) => ({ ...b, nodeCount: this.loaded.get(b.id)?.nodeCount ?? this.index.counts?.[b.id] ?? 0 }))
+      .map((b) => {
+        const dirs = directions.get(b.id);
+        return { ...b, nodeCount: this.loaded.get(b.id)?.nodeCount ?? this.index.counts?.[b.id] ?? 0, ...(dirs ? { directions: dirs } : {}) };
+      })
       .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  private directionCache = new Map<string, { at: number; map: Map<string, Directions> }>();
+
+  /** 方向白板里每块白板被哪些方向链接到：找正文里的 #board=id，归到所在的根节点（方向） */
+  private directionsIn(overview: string): Map<string, Directions> {
+    const meta = this.meta(overview);
+    if (!meta) return new Map();
+    const cached = this.directionCache.get(overview);
+    if (cached && cached.at === meta.updatedAt) return cached.map;
+    const store = this.loaded.get(overview)?.store ?? new BoardStore(join(this.dir(overview), "board.json"));
+    const map = new Map<string, Directions>();
+    for (const n of store.board.nodes) {
+      if (n.draft) continue;
+      for (const [, id] of n.md.matchAll(BOARD_LINK)) {
+        const root = store.rootOf(n.id)!;
+        const list = map.get(id) ?? [];
+        if (list.some((d) => d.id === root.id)) continue;
+        const status = root.tags?.find((t) => STATUS_TAGS.has(t));
+        list.push({ id: root.id, title: root.title || firstLine(root.md, 16) || "未命名", ...(status ? { status } : {}) });
+        map.set(id, list);
+      }
+    }
+    this.directionCache.set(overview, { at: meta.updatedAt, map });
+    return map;
   }
 
   spaces(): SpaceMeta[] {
@@ -258,7 +291,7 @@ export class BoardManager {
     return this.spaceList.find((s) => s.id === id);
   }
 
-  updateSpace(id: string, patch: Partial<Pick<SpaceRecord, "organizedAt" | "triedAt" | "seen">>) {
+  updateSpace(id: string, patch: Partial<Pick<SpaceRecord, "organizedAt" | "organizedNote" | "organizedFrom" | "triedAt" | "seen">>) {
     const s = this.spaceRecord(id);
     if (!s) return;
     Object.assign(s, patch);

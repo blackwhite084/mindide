@@ -98,7 +98,8 @@ export function createSpaceTools(space: SpaceReader) {
     }),
     activity: ({ id }) => {
       const name = id ? space.boards().find((b) => b.id === id)?.name : undefined;
-      return { label: `读取白板「${name ?? id ?? ""}」` };
+      // 参数还在流式生成时 id 不完整，先不显示
+      return { label: `读取白板「${name ?? "…"}」` };
     },
     execute: async (_id, { id, changes: limit }) => {
       const store = mustStore(id);
@@ -126,7 +127,7 @@ const DIRECTION_RULES = `方向白板的写法：
 - 不重复某一块白板的内容，而是从空间里所有白板的整体来看：用户在往哪些方向思考，这些方向之间是什么关系，哪些在升温、哪些在冷却。
 - 每个根节点（主题）是一个方向：标题说清方向本身（如「用类比模型理解宏观」），不要直接用白板名；摘要一句话写现在走到了哪里。
 - 方向下面长分支：子方向、正在推进的线索、关键结论、悬而未决的问题、下一步。一般 2~3 层，写判断和走向，不要抄白板里的细节。
-- 方向和分支的正文里用链接标出依据的白板：[白板名](#board=白板id)，用户点击就能跳过去。一块白板可以出现在多个方向里。
+- 方向的正文里用链接标出依据的白板：[白板名](#board=白板id)，用户点击就能跳过去；分支主要来自某一块白板时，分支的正文里也放上它的链接。一块白板可以出现在多个方向里。
 - 方向用标签标出状态，只用这几个：萌芽（刚冒出来的单点）、升温（最近明显活跃）、持续（稳定推进）、冷却（一段时间没有动静）、临时（一次性的、和主线无关，如测试、生活杂事）。
 - 方向是一棵会生长的树：归不进现有方向的新白板或新想法，先作为一个小的新根（萌芽）；长大了就展开分支；后来发现属于某个方向，就用 canvas_move_node 挂过去；两个方向合流时合并，一个方向分化时拆开。方向之间的关系（支撑、延伸、冲突、取代）用 canvas_link 连线。
 - 方向多了（大约 6 个以上）用 canvas_group 按大类分组（如不同的工作线、学习、生活）。`;
@@ -159,7 +160,7 @@ function organizeInstructions(manual: boolean, touched: string[]) {
 - 链接到已经不在空间里的白板（space_boards 里没有）的，去掉或更新链接。${mine}
 
 ## 3. 收尾
-最终回答用两三句话说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）。`;
+最终回答只写两三句话（不超过 120 字，不要列表和标题），说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）；它会显示在方向白板顶部。`;
 }
 
 /** 多久检查一次 */
@@ -229,14 +230,22 @@ export class OverviewScheduler {
       // 用户正在方向白板上和 AI 对话：自动整理等下次
       if (!manual && ws.main.busy) return;
       const seen = Object.fromEntries(this.boards.spaceBoards(id).map((b) => [b.id, this.boards.lastSeq(b.id)]));
-      this.boards.updateSpace(id, { triedAt: Date.now() });
       const touched = ws.changes
         .touchedBy("user")
         .map((nid) => ws.store.get(nid))
         .filter((n) => n && !n.draft)
         .map((n) => `[${n!.id}]「${n!.title || firstLine(n!.md, 16) || "未命名"}」`);
+      // 整理前的样子记成一个版本，事后可以对比这次改了什么
+      const before = ws.versions.commit("整理方向前", ws.main.messages);
       const task: Task = await ws.runTask("整理方向", organizeInstructions(manual, touched));
-      if (task.status === "done") this.boards.updateSpace(id, { organizedAt: Date.now(), seen });
+      // 任务结束（含出错、被用户中止）才记下这次尝试；服务中途重启的不算，下次启动会接着整理
+      const now = Date.now();
+      this.boards.updateSpace(
+        id,
+        task.status === "done"
+          ? { triedAt: now, organizedAt: now, seen, organizedNote: task.summary || undefined, organizedFrom: before.id }
+          : { triedAt: now },
+      );
     } finally {
       this.running.delete(id);
       this.boards.notify();

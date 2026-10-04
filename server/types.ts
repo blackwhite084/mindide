@@ -260,6 +260,8 @@ export interface Task {
   log: string;
   activity: Activity[];
   resultNodeId?: string;
+  /** 完成时的最终回答 */
+  summary?: string;
   createdAt: number;
 }
 
@@ -278,6 +280,8 @@ export interface BoardMeta {
   space: string;
   /** overview：空间的方向白板，AI 定期从空间里所有白板整理出整体的思考方向 */
   kind?: "overview";
+  /** 方向白板里链接到这块白板的方向（根节点），status 是它的状态标签 */
+  directions?: { id: string; title: string; status?: string }[];
 }
 
 /** 空间：一组白板（例如某项工作），各自有一块方向白板 */
@@ -289,6 +293,10 @@ export interface SpaceMeta {
   overview: string;
   /** 上次整理完成的时间 */
   organizedAt?: number;
+  /** 上次整理的总结：方向上有什么变化 */
+  organizedNote?: string;
+  /** 上次整理前方向白板的版本，用来对比这次改了什么 */
+  organizedFrom?: string;
   /** 正在整理 */
   organizing?: boolean;
 }

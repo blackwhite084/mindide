@@ -3,7 +3,17 @@ import { client, type ClientState } from "./client.ts";
 import { ui } from "./ui.ts";
 
 /** 标签的颜色由名字决定，不用配置 */
+/** 方向白板的状态标签用固定的颜色：越热越暖 */
+const STATUS_COLORS: Record<string, string> = {
+  萌芽: "hsl(140 50% 62%)",
+  升温: "hsl(14 80% 64%)",
+  持续: "hsl(210 60% 66%)",
+  冷却: "hsl(220 15% 70%)",
+  临时: "hsl(40 10% 72%)",
+};
+
 export function tagColor(tag: string) {
+  if (STATUS_COLORS[tag]) return STATUS_COLORS[tag];
   let h = 0;
   for (const ch of tag) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return `hsl(${h} 60% 68%)`;

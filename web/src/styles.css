@@ -898,3 +898,19 @@ button.crumb:hover { color: var(--text); background: var(--node-2); }
 /* 方向白板里指向其他白板的链接 */
 .md a.board-link { text-decoration: none; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .md a.board-link::before { content: "↗ "; font-size: 0.85em; }
+.direction-chips { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; font-size: 12px; }
+.direction-chip {
+  font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line-2); background: transparent; color: var(--muted);
+  max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+}
+.direction-chip:hover { color: var(--text); }
+.organize-banner {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 14;
+  width: min(720px, calc(100% - 32px)); background: var(--panel); border: 1px solid var(--line-2);
+  border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25); padding: 8px 12px; font-size: 13px;
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+}
+.organize-title { font-weight: 600; white-space: nowrap; }
+.organize-note { flex: 1; min-width: 200px; color: var(--muted); max-height: 7em; overflow-y: auto; }
+.organize-note .md p { margin: 0 0 4px; }
+.organize-actions { display: flex; gap: 4px; }
