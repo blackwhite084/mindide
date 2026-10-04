@@ -178,6 +178,8 @@ const QUIET = 15 * 60_000;
 const ENOUGH = 40;
 /** 有改动但不多时，距上次整理超过这么久也整理 */
 const STALE = DAY;
+/** 告诉 AI 的用户亲手写过的节点，最多这么多个（最近的） */
+const MAX_TOUCHED = 40;
 
 /** 自动整理：空间里有新白板、改动累计够多或隔了足够久，且最近安静下来时，在方向白板上派一个后台任务 */
 export class OverviewScheduler {
@@ -237,6 +239,7 @@ export class OverviewScheduler {
         .touchedBy("user")
         .map((nid) => ws.store.get(nid))
         .filter((n) => n && !n.draft)
+        .slice(-MAX_TOUCHED)
         .map((n) => `[${n!.id}]「${n!.title || firstLine(n!.md, 16) || "未命名"}」`);
       // 整理前的样子记成一个版本，事后可以对比这次改了什么
       const before = ws.versions.commit("整理方向前", ws.main.messages);
