@@ -89,6 +89,21 @@ const organizedHint = (space: SpaceMeta | undefined) =>
       ? `${organizeUnseen(space) ? "有新整理 · " : "整理于 "}${ago(space.organizedAt)}`
       : "还没整理";
 
+/**
+ * 白板按所属方向（第一个）分组，组按最近更新排；没有方向的放最后。
+ * 还没有任何白板归入方向时不分组（标题为 null）
+ */
+function byDirection(boards: BoardMeta[]): [string | null, BoardMeta[]][] {
+  if (!boards.some((b) => b.directions?.length)) return [[null, boards]];
+  const groups = new Map<string, BoardMeta[]>();
+  for (const b of boards) {
+    const title = b.directions?.[0]?.title ?? "";
+    groups.set(title, [...(groups.get(title) ?? []), b]);
+  }
+  // boards 已按最近更新排好，组的先后跟着组里最新的白板走；未归入方向的放最后
+  return [...groups].sort(([a], [b]) => (a === "" ? 1 : 0) - (b === "" ? 1 : 0));
+}
+
 export function SpaceSwitcher({ state }: { state: ClientState }) {
   const space = currentSpace(state);
   const boardsIn = (id: string) => state.boards.filter((b) => b.space === id && !b.kind).length;
@@ -193,9 +208,10 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
     menu.items([
       { title: space ? `「${space.name}」的白板` : "白板" },
       ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space))] : []),
-      ...inSpace
-        .filter((b) => !b.kind)
-        .map((b) => item(b, b.name, [b.directions?.[0]?.title, `${b.nodeCount} 节点`, ago(b.updatedAt)].filter(Boolean).join(" · "))),
+      ...byDirection(inSpace.filter((b) => !b.kind)).flatMap(([title, list]) => [
+        ...(title !== null ? [{ title: title ? `◆ ${title}` : "未归入方向" }] : []),
+        ...list.map((b) => item(b, b.name, `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`)),
+      ]),
       { sep: true },
       {
         label: "新建白板",
