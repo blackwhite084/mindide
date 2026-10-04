@@ -42,6 +42,7 @@ export function loadCommands(): LoadedCommand[] {
           name,
           description: String(fm.description ?? ""),
           ...(fm["argument-hint"] ? { argumentHint: String(fm["argument-hint"]) } : {}),
+          ...(fm.boards === "overview" ? { boards: "overview" as const } : {}),
           body: body.trim(),
           widgets: list(fm.widgets),
           file,
@@ -60,7 +61,7 @@ export function loadCommands(): LoadedCommand[] {
 export const listCommands = (): CommandInfo[] =>
   loadCommands()
     .filter((c) => c.enabled)
-    .map(({ name, description, argumentHint }) => ({ name, description, ...(argumentHint ? { argumentHint } : {}) }));
+    .map(({ name, description, argumentHint, boards }) => ({ name, description, ...(argumentHint ? { argumentHint } : {}), ...(boards ? { boards } : {}) }));
 
 export function setCommandEnabled(name: string, enabled: boolean) {
   const rest = settings.disabledCommands.filter((n) => n !== name);
@@ -101,6 +102,7 @@ export function commandDetails(): CommandDetail[] {
     name: c.name,
     description: c.description,
     ...(c.argumentHint ? { argumentHint: c.argumentHint } : {}),
+    ...(c.boards ? { boards: c.boards } : {}),
     body: c.body,
     widgets: c.widgets,
     source: c.source,

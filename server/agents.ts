@@ -285,6 +285,10 @@ export class MainAgent {
       this.store.emit({ type: "error", message: `命令 /${command.disabled} 已禁用，在「技能」面板的「命令」页启用` });
       return;
     }
+    if (command?.command.boards === "overview" && !this.space) {
+      this.store.emit({ type: "error", message: `命令 /${command.command.name} 只能在方向白板上用（白板菜单里的「◆ 方向」）` });
+      return;
+    }
     const instruction = skill
       ? { heading: "用户指定的技能", block: skillBlock(skill), args: cmd!.args, empty: "（按技能开始）" }
       : command

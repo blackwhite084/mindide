@@ -14,6 +14,8 @@ const OVERVIEW_NAME = "方向";
 /** 方向白板正文里指向其他白板的链接：[白板名](#board=id)，或指向其中的节点 [标题](#board=id/节点id) */
 const BOARD_LINK = /\(#board=([\w-]+)(?:\/[\w-]+)?\)/g;
 const STATUS_TAGS = new Set(["萌芽", "升温", "持续", "冷却", "临时"]);
+/** /review 写的复盘主题，不算方向 */
+const REVIEW_TAG = "复盘";
 type Directions = NonNullable<BoardMeta["directions"]>;
 
 /** 空间的持久化记录 */
@@ -123,6 +125,8 @@ export class BoardManager {
       if (n.draft) continue;
       for (const [, id] of n.md.matchAll(BOARD_LINK)) {
         const root = store.rootOf(n.id)!;
+        // 复盘不是方向
+        if (root.tags?.includes(REVIEW_TAG)) continue;
         const list = map.get(id) ?? [];
         if (list.some((d) => d.id === root.id)) continue;
         const status = root.tags?.find((t) => STATUS_TAGS.has(t));

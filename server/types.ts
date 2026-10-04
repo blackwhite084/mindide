@@ -353,6 +353,8 @@ export interface CommandInfo {
   description: string;
   /** 命令后面可以写什么（输入框里的提示） */
   argumentHint?: string;
+  /** overview：只能在方向白板上用 */
+  boards?: "overview";
 }
 
 /** 命令面板里的一个命令 */

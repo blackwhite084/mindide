@@ -158,11 +158,13 @@ export function Composer({ state, selected, onClearSelection, chatVisible, onOpe
   const [protect, setProtect] = useState(() => load<string>("aiProtect", "0", () => true) === "1");
   // 「关注之下」是默认档：没有关注节点时按本白板
   const effective: AiReach = reach === "subtree" && !selected.length ? "board" : reach;
+  // 只在方向白板上能用的命令，在别的白板上不列出
+  const currentKind = state.boards.find((b) => b.id === state.board)?.kind;
   // 输入 / 开头且还没输入空格时，列出可用的命令和技能；/skill: 开头只列技能
   const slash = /^\/(skill:)?([\w-]*)$/.exec(text);
   const matches: SlashItem[] = slash
     ? [
-        ...(slash[1] ? [] : state.commands.filter((c) => c.name.includes(slash[2])).map((c) => ({ insert: `/${c.name} `, label: `/${c.name}`, kind: "命令" as const, ...c }))),
+        ...(slash[1] ? [] : state.commands.filter((c) => c.name.includes(slash[2]) && (!c.boards || c.boards === currentKind)).map((c) => ({ insert: `/${c.name} `, label: `/${c.name}`, kind: "命令" as const, ...c }))),
         ...state.skills.filter((s) => s.name.includes(slash[2])).map((s) => ({ insert: `/skill:${s.name} `, label: `/skill:${s.name}`, kind: "技能" as const, ...s })),
       ]
     : [];
