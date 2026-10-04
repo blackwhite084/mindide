@@ -11,8 +11,8 @@ import { Workspace } from "./workspace.ts";
 export const DEFAULT_NAME = "未命名白板";
 export const DEFAULT_SPACE = "默认空间";
 const OVERVIEW_NAME = "方向";
-/** 方向白板正文里指向其他白板的链接：[白板名](#board=id) */
-const BOARD_LINK = /\(#board=([\w-]+)\)/g;
+/** 方向白板正文里指向其他白板的链接：[白板名](#board=id)，或指向其中的节点 [标题](#board=id/节点id) */
+const BOARD_LINK = /\(#board=([\w-]+)(?:\/[\w-]+)?\)/g;
 const STATUS_TAGS = new Set(["萌芽", "升温", "持续", "冷却", "临时"]);
 type Directions = NonNullable<BoardMeta["directions"]>;
 
@@ -105,14 +105,18 @@ export class BoardManager {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  private directionCache = new Map<string, { at: number; map: Map<string, Directions> }>();
+  private directionCache = new Map<string, { at: number; map: Map<string, Directions>; store: BoardStore }>();
 
   /** 方向白板里每块白板被哪些方向链接到：找正文里的 #board=id，归到所在的根节点（方向） */
   private directionsIn(overview: string): Map<string, Directions> {
+    return this.directionIndex(overview)?.map ?? new Map();
+  }
+
+  private directionIndex(overview: string) {
     const meta = this.meta(overview);
-    if (!meta) return new Map();
+    if (!meta) return undefined;
     const cached = this.directionCache.get(overview);
-    if (cached && cached.at === meta.updatedAt) return cached.map;
+    if (cached && cached.at === meta.updatedAt) return cached;
     const store = this.loaded.get(overview)?.store ?? new BoardStore(join(this.dir(overview), "board.json"));
     const map = new Map<string, Directions>();
     for (const n of store.board.nodes) {
@@ -126,8 +130,25 @@ export class BoardManager {
         map.set(id, list);
       }
     }
-    this.directionCache.set(overview, { at: meta.updatedAt, map });
-    return map;
+    const entry = { at: meta.updatedAt, map, store };
+    this.directionCache.set(overview, entry);
+    return entry;
+  }
+
+  /** 给普通白板上的 AI 看的：这块白板属于方向白板里的哪些方向，同一方向下还有哪些白板 */
+  directionBrief(id: string): string | undefined {
+    const space = this.spaceRecord(this.spaceOf(id));
+    const index = space && this.directionIndex(space.overview);
+    const dirs = index?.map.get(id);
+    if (!space || !index || !dirs?.length) return undefined;
+    const lines = dirs.map((d) => {
+      const root = index.store.get(d.id);
+      const others = [...index.map]
+        .filter(([bid, list]) => bid !== id && this.has(bid) && list.some((x) => x.id === d.id))
+        .map(([bid]) => `「${this.boardName(bid)}」`);
+      return `- 方向「${d.title}」${d.status ? `（${d.status}）` : ""}${root?.summary ? `：${root.summary}` : ""}${others.length ? `；同一方向的其他白板：${others.join("、")}` : ""}`;
+    });
+    return `这块白板在空间「${space.name}」的方向白板里属于：\n${lines.join("\n")}\n相关时可以把讨论和这些方向联系起来，但不要因此偏离用户眼前的问题。`;
   }
 
   spaces(): SpaceMeta[] {
@@ -147,7 +168,7 @@ export class BoardManager {
     if (!p) {
       mkdirSync(this.dir(id), { recursive: true });
       const meta = this.meta(id);
-      const ws = new Workspace(id, this.dir(id), meta?.kind === "overview" ? this.reader(meta.space) : undefined);
+      const ws = new Workspace(id, this.dir(id), meta?.kind === "overview" ? { space: this.reader(meta.space) } : { brief: () => this.directionBrief(id) });
       p = ws.init().then(() => {
         this.loaded.set(id, ws);
         this.watch(ws);
@@ -181,6 +202,14 @@ export class BoardManager {
     if (!this.has(id)) return;
     this.index.current = id;
     this.save();
+  }
+
+  isOverview(id: string) {
+    return this.meta(id)?.kind === "overview";
+  }
+
+  boardName(id: string) {
+    return this.meta(id)?.name ?? "";
   }
 
   /** 白板所在的空间 */

@@ -237,6 +237,8 @@ export class MainAgent {
     private sources?: SourceLibrary,
     private changes?: ChangeLog,
     private space?: SpaceReader,
+    /** 这块白板所属的方向（方向白板里链接到它的方向） */
+    private brief?: () => string | undefined,
   ) {}
 
   async init() {
@@ -311,6 +313,8 @@ export class MainAgent {
     instruction?: { heading: string; block: string; args: string; empty: string },
   ) {
     const parts = [`[白板索引]\n${this.store.outline()}`];
+    const brief = this.brief?.();
+    if (brief) parts.push(`[所属方向]\n${brief}`);
     const entry = view ? this.store.get(view) : undefined;
     if (entry?.subboard) {
       parts.push(

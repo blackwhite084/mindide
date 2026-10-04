@@ -493,6 +493,8 @@ export type ClientMsg =
   | { type: "spaces:delete"; id: string }
   /** 立即整理空间的方向白板 */
   | { type: "overview:organize"; space: string }
+  /** 把当前白板上的一个节点加到方向白板，作为萌芽 */
+  | { type: "overview:seed"; id: string }
   | { type: "sources:addDir"; path: string }
   | { type: "sources:remove"; id: string }
   | { type: "sources:bash"; id: string; allow: boolean }

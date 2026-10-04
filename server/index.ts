@@ -12,6 +12,7 @@ import { listModels } from "./agents.ts";
 import { allTemplates, findTemplate, listSkills, setSkillEnabled, skillDetails } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
 import { OverviewScheduler } from "./overview.ts";
+import { firstLine } from "./store.ts";
 import { commandDetails, CUSTOM_COMMANDS, listCommands, setCommandEnabled } from "./commands.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
 import type { ClientMsg, ServerMsg, WidgetTemplateInfo } from "./types.ts";
@@ -216,6 +217,15 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
     case "spaces:delete": {
       const next = await boards.removeSpace(msg.id);
       if (!boards.has(ws.id)) await attach(next);
+      return;
+    }
+    case "overview:seed": {
+      const n = ws.store.get(msg.id);
+      const space = boards.spaceRecord(boards.spaceOf(ws.id));
+      if (!n || !space || boards.isOverview(ws.id)) return;
+      const title = n.title || firstLine(n.md, 16) || "未命名";
+      const md = `来自 [${boards.boardName(ws.id)}](#board=${ws.id}/${n.id}) 的「${title}」${n.summary ? `\n\n> ${n.summary}` : ""}`;
+      (await boards.get(space.overview)).seed(title, n.summary, md);
       return;
     }
     case "overview:organize":

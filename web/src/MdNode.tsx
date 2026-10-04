@@ -74,10 +74,10 @@ export function DiffText({ segs, frame, still }: { segs: Seg[]; frame?: Frame; s
 
 const BOARD_LINK = "#board=";
 
-/** 链接：[白板名](#board=id) 切到那块白板（方向白板里用），其余在新窗口打开 */
+/** 链接：[白板名](#board=id) 切到那块白板、[标题](#board=id/节点id) 再定位到节点（方向白板里用），其余在新窗口打开 */
 function Link({ node: _node, href, ...p }: React.ComponentProps<"a"> & { node?: unknown }) {
   if (!href?.startsWith(BOARD_LINK)) return <a {...p} href={href} target="_blank" rel="noreferrer" />;
-  const id = href.slice(BOARD_LINK.length);
+  const [id, node] = href.slice(BOARD_LINK.length).split("/");
   return (
     <a
       {...p}
@@ -87,7 +87,7 @@ function Link({ node: _node, href, ...p }: React.ComponentProps<"a"> & { node?: 
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        client.openBoard(id);
+        client.openBoard(id, node);
       }}
     />
   );

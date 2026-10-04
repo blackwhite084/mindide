@@ -600,6 +600,9 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
           { title: titleOf(n) },
           ...(n.subboard ? [{ label: "进入子白板", hint: "双击", onClick: () => client.setView(id) }] : []),
           { label: "让 AI 改这个节点…", hint: "推荐", onClick: () => ui.askAI(id, titleOf(n)) },
+          ...(client.state.boards.find((b) => b.id === client.state.board)?.kind === "overview"
+            ? []
+            : [{ label: "加到方向白板", hint: "作为萌芽", onClick: () => client.send({ type: "overview:seed", id }) }]),
           { sep: true },
           { label: "查看详情", hint: "Space", onClick: () => ui.openDetail(id) },
           { label: "修改记录", hint: "谁改的", onClick: () => ui.openDetail(id, true) },

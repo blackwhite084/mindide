@@ -51,7 +51,10 @@ const USER: Actor = { kind: "user", name: "你" };
 /** 只改浏览状态（含自动定下的分列），不算一步撤销 */
 const VIEW_ONLY = ["open", "fold", "col"];
 
-/** 一块白板：内容、版本树、主对话 agent 和后台任务，彼此独立。space：方向白板读取所在空间用 */
+/**
+ * 一块白板：内容、版本树、主对话 agent 和后台任务，彼此独立。
+ * space：方向白板读取所在空间用；brief：普通白板所属的方向，写进给 AI 的消息
+ */
 export class Workspace {
   readonly store: BoardStore;
   readonly tasks: TaskRunner;
@@ -66,7 +69,7 @@ export class Workspace {
   constructor(
     readonly id: string,
     dir: string,
-    space?: SpaceReader,
+    { space, brief }: { space?: SpaceReader; brief?: () => string | undefined } = {},
   ) {
     this.store = new BoardStore(join(dir, "board.json"));
     this.history = new BoardHistory(this.store);
@@ -74,7 +77,7 @@ export class Workspace {
     this.sources = new SourceLibrary(dir);
     this.sources.onChange = () => this.store.emit({ type: "sources", sources: this.sources.list() });
     this.tasks = new TaskRunner(this.store, this.sources, this.changes, space);
-    this.main = new MainAgent(this.store, this.tasks, this.sources, this.changes, space);
+    this.main = new MainAgent(this.store, this.tasks, this.sources, this.changes, space, brief);
     this.conversations = new ConversationStore(join(dir, "conversations.json"));
     this.versions = new VersionTree(join(dir, "versions.json"), this.store, () => this.conversations.current);
   }
@@ -217,6 +220,15 @@ export class Workspace {
         ...(msg.parentId ? {} : { scope: msg.scope ?? undefined, ...pos }),
       },
       true,
+    );
+    this.manualEdit();
+    return node.id;
+  }
+
+  /** 方向白板：用户从别的白板加进来的一个想法，作为萌芽（新的根） */
+  seed(title: string, summary: string, md: string) {
+    const node = asActor({ ...USER, via: "从白板加入" }, () =>
+      this.store.createNode({ title, summary, md, tags: ["萌芽"], parentId: null, open: false }, true),
     );
     this.manualEdit();
     return node.id;
