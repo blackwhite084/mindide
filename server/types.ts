@@ -274,6 +274,23 @@ export interface BoardMeta {
   createdAt: number;
   updatedAt: number;
   nodeCount: number;
+  /** 所在空间 */
+  space: string;
+  /** overview：空间的方向白板，AI 定期从空间里所有白板整理出整体的思考方向 */
+  kind?: "overview";
+}
+
+/** 空间：一组白板（例如某项工作），各自有一块方向白板 */
+export interface SpaceMeta {
+  id: string;
+  name: string;
+  createdAt: number;
+  /** 方向白板的 id */
+  overview: string;
+  /** 上次整理完成的时间 */
+  organizedAt?: number;
+  /** 正在整理 */
+  organizing?: boolean;
 }
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
@@ -375,7 +392,7 @@ export type ServerMsg =
   | { type: "chat:delta"; id: string; delta: string; field?: "text" | "thinking" }
   /** 切换对话：整体替换对话记录 */
   | { type: "chat:replace"; chat: ChatEntry[] }
-  | { type: "boards"; boards: BoardMeta[]; current: string }
+  | { type: "boards"; boards: BoardMeta[]; spaces: SpaceMeta[]; current: string }
   | { type: "sources"; sources: Source[] }
   | { type: "version:board"; id: string; board: Board }
   /** 一个节点的修改记录（只发给请求的连接），新的在前 */
@@ -460,6 +477,14 @@ export type ClientMsg =
   | { type: "boards:create"; name: string }
   | { type: "boards:rename"; id: string; name: string }
   | { type: "boards:delete"; id: string }
+  | { type: "boards:move"; id: string; space: string }
+  | { type: "spaces:switch"; id: string }
+  | { type: "spaces:create"; name: string }
+  | { type: "spaces:rename"; id: string; name: string }
+  /** 只能删除没有白板的空间（方向白板随空间一起删除） */
+  | { type: "spaces:delete"; id: string }
+  /** 立即整理空间的方向白板 */
+  | { type: "overview:organize"; space: string }
   | { type: "sources:addDir"; path: string }
   | { type: "sources:remove"; id: string }
   | { type: "sources:bash"; id: string; allow: boolean }

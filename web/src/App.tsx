@@ -11,12 +11,15 @@ import { FileMenu } from "./FileMenu.tsx";
 import { SearchPalette } from "./SearchPalette.tsx";
 import { SkillsPanel } from "./SkillsPanel.tsx";
 import { SourcesPanel } from "./SourcesPanel.tsx";
-import { BoardSwitcher, ModelMenu, NewBoardButton } from "./TopbarMenus.tsx";
+import { BoardSwitcher, ModelMenu, NewBoardButton, OrganizeButton, SpaceSwitcher } from "./TopbarMenus.tsx";
 import { OutlinePanel } from "./OutlinePanel.tsx";
 import { VersionPanel } from "./VersionPanel.tsx";
 
 function Shell() {
   const state = useSyncExternalStore(client.subscribe, client.getState);
+  const currentBoard = state.boards.find((b) => b.id === state.board);
+  /** 正在看方向白板时，它所属的空间 */
+  const overviewSpace = currentBoard?.kind === "overview" ? state.spaces.find((s) => s.id === currentBoard.space) : undefined;
   const [selected, setSelected] = useState<string[]>([]);
   const [follow, setFollow] = useState(() => localStorage.getItem("follow") !== "0");
   const [panel, setPanel] = useState(true);
@@ -73,8 +76,11 @@ function Shell() {
           <span className={`status-dot ${state.connected ? (state.busy ? "busy" : "ok") : "off"}`} />
           MindIDE
           <span className="brand-sep">/</span>
+          <SpaceSwitcher state={state} />
+          <span className="brand-sep">/</span>
           <BoardSwitcher state={state} />
           <NewBoardButton />
+          <OrganizeButton state={state} />
         </div>
         <div className="topbar-actions">
           <div className="seg-toggle small">
@@ -116,7 +122,20 @@ function Shell() {
       <main className="stage">
         <Canvas state={state} follow={follow} detail={detail} onSelectionChange={onSelectionChange} />
         <CompareBanner state={state} />
-        {state.nodes.size === 0 && (
+        {state.nodes.size === 0 && overviewSpace && (
+          <div className="empty-board">
+            <div className="empty-title">◆ 方向</div>
+            <div className="muted">
+              这里会从「{overviewSpace.name}」里所有白板整理出你整体的思考方向：哪些在升温、哪些在冷却、彼此有什么关系。
+              <br />
+              你在其他白板上停下来一会儿后，AI 会自动整理；也可以现在就开始。
+            </div>
+            <button className="primary" disabled={overviewSpace.organizing} onClick={() => client.send({ type: "overview:organize", space: overviewSpace.id })}>
+              {overviewSpace.organizing ? "整理中…" : "↻ 现在整理"}
+            </button>
+          </div>
+        )}
+        {state.nodes.size === 0 && !overviewSpace && (
           <div className="empty-board">
             <div className="empty-title">空白板</div>
             <div className="muted">在下方直接说出你的想法，AI 会把内容整理成节点</div>

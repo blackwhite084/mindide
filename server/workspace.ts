@@ -5,7 +5,8 @@ import { SourceLibrary } from "./sources.ts";
 import { BoardHistory } from "./history.ts";
 import { BoardStore, firstLine } from "./store.ts";
 import { asActor, ChangeLog } from "./changes.ts";
-import type { Actor, ClientMsg, ServerMsg, WidgetWrite } from "./types.ts";
+import type { Actor, ClientMsg, ServerMsg, Task, WidgetWrite } from "./types.ts";
+import type { SpaceReader } from "./overview.ts";
 import { applyWidgetWrite } from "./widgetWrite.ts";
 import { cleanBounds } from "./bounds.ts";
 import { resolveTemplate } from "./skills.ts";
@@ -50,7 +51,7 @@ const USER: Actor = { kind: "user", name: "你" };
 /** 只改浏览状态（含自动定下的分列），不算一步撤销 */
 const VIEW_ONLY = ["open", "fold", "col"];
 
-/** 一块白板：内容、版本树、主对话 agent 和后台任务，彼此独立 */
+/** 一块白板：内容、版本树、主对话 agent 和后台任务，彼此独立。space：方向白板读取所在空间用 */
 export class Workspace {
   readonly store: BoardStore;
   readonly tasks: TaskRunner;
@@ -65,14 +66,15 @@ export class Workspace {
   constructor(
     readonly id: string,
     dir: string,
+    space?: SpaceReader,
   ) {
     this.store = new BoardStore(join(dir, "board.json"));
     this.history = new BoardHistory(this.store);
     this.changes = new ChangeLog(join(dir, "changes.jsonl"), this.store);
     this.sources = new SourceLibrary(dir);
     this.sources.onChange = () => this.store.emit({ type: "sources", sources: this.sources.list() });
-    this.tasks = new TaskRunner(this.store, this.sources, this.changes);
-    this.main = new MainAgent(this.store, this.tasks, this.sources, this.changes);
+    this.tasks = new TaskRunner(this.store, this.sources, this.changes, space);
+    this.main = new MainAgent(this.store, this.tasks, this.sources, this.changes, space);
     this.conversations = new ConversationStore(join(dir, "conversations.json"));
     this.versions = new VersionTree(join(dir, "versions.json"), this.store, () => this.conversations.current);
   }
@@ -143,6 +145,19 @@ export class Workspace {
       this.history.msg(),
       { type: "sources", sources: this.sources.list() },
     ];
+  }
+
+  /** 派一个后台任务，结束（完成、出错或被中止）时返回 */
+  runTask(title: string, instructions: string): Promise<Task> {
+    return new Promise((resolve) => {
+      let id: string | undefined;
+      const off = this.store.onMessage((msg) => {
+        if (msg.type !== "task:upsert" || msg.task.id !== id || msg.task.status === "running") return;
+        off();
+        resolve(msg.task);
+      });
+      id = this.tasks.run(title, instructions, []);
+    });
   }
 
   get nodeCount() {

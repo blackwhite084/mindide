@@ -11,6 +11,7 @@ import { isSupported } from "./sources.ts";
 import { listModels } from "./agents.ts";
 import { allTemplates, findTemplate, listSkills, setSkillEnabled, skillDetails } from "./skills.ts";
 import { BoardManager } from "./boards.ts";
+import { OverviewScheduler } from "./overview.ts";
 import { commandDetails, CUSTOM_COMMANDS, listCommands, setCommandEnabled } from "./commands.ts";
 import { forgetDir, rememberDir, saveSettings, settings } from "./settings.ts";
 import type { ClientMsg, ServerMsg, WidgetTemplateInfo } from "./types.ts";
@@ -19,13 +20,16 @@ import type { Workspace } from "./workspace.ts";
 const PORT = Number(process.env.PORT ?? 5174);
 const boards = new BoardManager();
 await boards.get(boards.current);
+const overview = new OverviewScheduler(boards);
+boards.isOrganizing = (space) => overview.isRunning(space);
+overview.start();
 const models = await listModels();
 
 type Send = (msg: ServerMsg) => void;
 /** 每个连接各自在看哪块白板 */
 const clients = new Map<Send, () => string>();
 const broadcast = (msg: ServerMsg) => clients.forEach((_, send) => send(msg));
-const boardsMsg = (current: string): ServerMsg => ({ type: "boards", boards: boards.list(), current });
+const boardsMsg = (current: string): ServerMsg => ({ type: "boards", boards: boards.list(), spaces: boards.spaces(), current });
 const broadcastBoards = () => clients.forEach((current, send) => send(boardsMsg(current())));
 
 async function modelsMsg(): Promise<ServerMsg> {
@@ -146,7 +150,7 @@ app.get("/ws", { websocket: true }, async (socket) => {
       if (ws && !boards.has(ws.id)) await attach(boards.current);
       const msg = JSON.parse(String(raw)) as ClientMsg;
       await handle(msg, ws!, attach, send);
-      if (msg.type.startsWith("boards:")) broadcastBoards();
+      if (msg.type.startsWith("boards:") || msg.type.startsWith("spaces:")) broadcastBoards();
     } catch (err: any) {
       send({ type: "error", message: err?.message ?? String(err) });
     }
@@ -182,11 +186,41 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
       await attach(msg.id);
       return;
     case "boards:create": {
-      const meta = boards.create(msg.name);
+      // 新白板放在当前所在的空间
+      const meta = boards.create(msg.name, boards.spaceOf(ws.id));
       boards.switchTo(meta.id);
       await attach(meta.id);
       return;
     }
+    case "boards:move":
+      boards.move(msg.id, msg.space);
+      return;
+    case "spaces:switch": {
+      if (!boards.spaceRecord(msg.id)) return;
+      const id = boards.entryOf(msg.id);
+      boards.switchTo(id);
+      await attach(id);
+      return;
+    }
+    case "spaces:create": {
+      // 新空间带一块空白板，直接开始
+      const space = boards.createSpace(msg.name);
+      const meta = boards.create("", space.id);
+      boards.switchTo(meta.id);
+      await attach(meta.id);
+      return;
+    }
+    case "spaces:rename":
+      boards.renameSpace(msg.id, msg.name);
+      return;
+    case "spaces:delete": {
+      const next = await boards.removeSpace(msg.id);
+      if (!boards.has(ws.id)) await attach(next);
+      return;
+    }
+    case "overview:organize":
+      overview.organize(msg.space, true).catch((err) => send({ type: "error", message: `整理方向失败：${err?.message ?? err}` }));
+      return;
     case "boards:rename":
       boards.rename(msg.id, msg.name);
       return;
@@ -238,6 +272,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.on(sig, () => {
     if (exiting) return;
     exiting = true;
+    overview.stop();
     for (const ws of boards.workspaces()) {
       try {
         ws.shutdown();

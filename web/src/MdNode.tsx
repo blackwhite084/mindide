@@ -72,10 +72,31 @@ export function DiffText({ segs, frame, still }: { segs: Seg[]; frame?: Frame; s
   );
 }
 
+const BOARD_LINK = "#board=";
+
+/** 链接：[白板名](#board=id) 切到那块白板（方向白板里用），其余在新窗口打开 */
+function Link({ node: _node, href, ...p }: React.ComponentProps<"a"> & { node?: unknown }) {
+  if (!href?.startsWith(BOARD_LINK)) return <a {...p} href={href} target="_blank" rel="noreferrer" />;
+  const id = href.slice(BOARD_LINK.length);
+  return (
+    <a
+      {...p}
+      href={href}
+      className="board-link"
+      title="打开这块白板"
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        client.send({ type: "boards:switch", id });
+      }}
+    />
+  );
+}
+
 export function Markdown({ md }: { md: string }) {
   return (
     <div className="md">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: (p) => <a {...p} target="_blank" rel="noreferrer" /> }}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: Link }}>
         {md}
       </ReactMarkdown>
     </div>

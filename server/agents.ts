@@ -22,6 +22,7 @@ import { describerOf } from "./activity.ts";
 import type { ChangeLog } from "./changes.ts";
 import { findSkill, skillBlock, skillsPrompt, parseSkillCommand } from "./skills.ts";
 import { commandBlock, parseCommand } from "./commands.ts";
+import { createSpaceTools, overviewPrompt, type SpaceReader } from "./overview.ts";
 
 const CANVAS_RULES = `白板是一棵（或几棵）思维树，面向内容而不是对话：
 - 一个节点只讲一个要点：标题 ≤ 16 字，summary 是一句话要点（≤ 40 字），md 是可展开的细节。
@@ -94,8 +95,9 @@ const nowPrompt = () => {
   return `\n\n当前时间：${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}（星期${week}）`;
 };
 
-async function makeSession(basePrompt: () => string, ctx: ToolContext, sources?: SourceLibrary) {
-  const systemPrompt = () => basePrompt() + nowPrompt();
+/** space：方向白板所在的空间，多出读取空间里其他白板的工具和方向白板的提示 */
+async function makeSession(basePrompt: () => string, ctx: ToolContext, sources?: SourceLibrary, space?: SpaceReader) {
+  const systemPrompt = () => basePrompt() + (space ? overviewPrompt(space) : "") + nowPrompt();
   const loader = new DefaultResourceLoader({
     cwd: process.cwd(),
     agentDir: getAgentDir(),
@@ -112,6 +114,7 @@ async function makeSession(basePrompt: () => string, ctx: ToolContext, sources?:
     ...createCanvasTools(ctx),
     ...WEB_TOOLS,
     ...(sources ? createSourceTools(sources) : []),
+    ...(space ? createSpaceTools(space) : []),
   ];
   const model = await resolveModel(settings.model);
   const { session } = await createAgentSession({
@@ -233,6 +236,7 @@ export class MainAgent {
     private tasks: TaskRunner,
     private sources?: SourceLibrary,
     private changes?: ChangeLog,
+    private space?: SpaceReader,
   ) {}
 
   async init() {
@@ -253,7 +257,7 @@ export class MainAgent {
         this.tasks.run(title, instructions, ids.length ? ids : this.focus, view(), this.guard && { bounds: this.guard.bounds, roots: this.guard.roots }),
       skills: true,
     };
-    ({ session: this.session, activityOf: this.activityOf } = await makeSession(() => MAIN_PROMPT + skillsPrompt(), ctx, this.sources));
+    ({ session: this.session, activityOf: this.activityOf } = await makeSession(() => MAIN_PROMPT + skillsPrompt(), ctx, this.sources, this.space));
     this.session.subscribe((e) => this.onEvent(e));
     const m = this.session.model;
     console.log(`[main] model ${m?.provider}/${m?.id}`);
@@ -501,6 +505,7 @@ export class TaskRunner {
     private store: BoardStore,
     private sources?: SourceLibrary,
     private changes?: ChangeLog,
+    private space?: SpaceReader,
   ) {}
 
   /** limit：从对话派发时继承的改动范围 */
@@ -539,7 +544,7 @@ export class TaskRunner {
       guard,
       claimDraft: (id) => drafts.claim(id),
     };
-    const { session, activityOf } = await makeSession(() => TASK_PROMPT, ctx, this.sources);
+    const { session, activityOf } = await makeSession(() => TASK_PROMPT, ctx, this.sources, this.space);
     this.sessions.set(task.id, session);
 
     let lastText = "";

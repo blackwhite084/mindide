@@ -895,3 +895,6 @@ button.crumb:hover { color: var(--text); background: var(--node-2); }
 .tpl-insert .rel-form { padding-left: 0; }
 .tpl-preview { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
 .tpl-preview-label { font-size: 11.5px; color: var(--muted); }
+/* 方向白板里指向其他白板的链接 */
+.md a.board-link { text-decoration: none; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.md a.board-link::before { content: "↗ "; font-size: 0.85em; }

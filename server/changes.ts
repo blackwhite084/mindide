@@ -1,7 +1,7 @@
 // 变更日志：白板上每个节点、关系线、分组的每次创建 / 修改 / 删除，连同修改者，追加写进 changes.jsonl。
 // 订阅 store 的事件，和上一次记下的样子比较出变化的字段；位置、展开折叠、组件状态这类浏览状态不算改动
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { firstLine, type BoardStore } from "./store.ts";
 import { ENTITY_NAMES, fieldName, NODE_FIELDS, OP_NAMES } from "./changeFields.ts";
@@ -69,8 +69,7 @@ export class ChangeLog {
     private file: string,
     private store: BoardStore,
   ) {
-    const last = existsSync(file) ? readFileSync(file, "utf8").trimEnd().split("\n").pop() : undefined;
-    if (last) this.seq = JSON.parse(last).seq;
+    this.seq = lastSeqOf(file);
     // 现有内容是起点，不记成创建
     this.sync(store.board, false);
     store.onMessage((msg) => this.onMessage(msg));
@@ -160,10 +159,25 @@ export class ChangeLog {
     return [];
   }
 
+  /** 全部修改记录，旧的在前 */
+  all(): Change[] {
+    return [...readChanges(this.file), ...this.pending];
+  }
+
+  /** 最后一条记录的序号 */
+  get lastSeq() {
+    return this.seq;
+  }
+
   /** 一个节点的修改记录（含连到它的关系线），新的在前 */
   forNode(id: string, limit = 100): Change[] {
-    const saved = existsSync(this.file) ? readFileSync(this.file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Change) : [];
-    return [...saved, ...this.pending].filter((c) => c.refs.includes(id)).slice(-limit).reverse();
+    return this.all().filter((c) => c.refs.includes(id)).slice(-limit).reverse();
+  }
+
+  /** 某类修改者新建或修改过的节点 */
+  touchedBy(kind: Actor["kind"]): string[] {
+    const ids = this.all().filter((c) => c.entity === "node" && c.op !== "delete" && c.actor.kind === kind).map((c) => c.id);
+    return [...new Set(ids)];
   }
 
   /** 立即写盘（退出前调用） */
@@ -182,7 +196,35 @@ export class ChangeLog {
   }
 }
 
+/** 读出一个 changes.jsonl 里的全部记录 */
+export function readChanges(file: string): Change[] {
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as Change);
+}
 
+const TAIL = 64 * 1024;
+
+/** 一个 changes.jsonl 最后一条记录的序号（只读文件末尾）；没有记录时为 0 */
+export function lastSeqOf(file: string): number {
+  if (!existsSync(file)) return 0;
+  const size = statSync(file).size;
+  let text: string;
+  if (size <= TAIL) text = readFileSync(file, "utf8");
+  else {
+    const fd = openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(TAIL);
+      readSync(fd, buf, 0, TAIL, size - TAIL);
+      text = buf.toString("utf8");
+    } finally {
+      closeSync(fd);
+    }
+    // 最后一行比读到的这段还长：整个读
+    if (text.trimEnd().lastIndexOf("\n") < 0) text = readFileSync(file, "utf8");
+  }
+  const last = text.trimEnd().split("\n").pop();
+  return last ? JSON.parse(last).seq : 0;
+}
 
 /** 给模型看的一条修改记录 */
 export function changeText(c: Change, name: (id: string) => string, max = 200) {

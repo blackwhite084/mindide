@@ -2,25 +2,40 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { nanoid } from "nanoid";
 import { DATA_DIR } from "./paths.ts";
-import { firstLine } from "./store.ts";
-import type { BoardMeta } from "./types.ts";
+import { BoardStore, firstLine } from "./store.ts";
+import { lastSeqOf, readChanges } from "./changes.ts";
+import type { SpaceBoard, SpaceReader } from "./overview.ts";
+import type { BoardMeta, SpaceMeta } from "./types.ts";
 import { Workspace } from "./workspace.ts";
 
 export const DEFAULT_NAME = "未命名白板";
+export const DEFAULT_SPACE = "默认空间";
+const OVERVIEW_NAME = "方向";
+
+/** 空间的持久化记录 */
+export interface SpaceRecord extends Omit<SpaceMeta, "organizing"> {
+  /** 上次尝试整理（含失败）的时间，用来控制自动整理的频率 */
+  triedAt?: number;
+  /** 上次整理完成时每块白板记到的修改序号 */
+  seen?: Record<string, number>;
+}
 
 interface Index {
   boards: Omit<BoardMeta, "nodeCount">[];
   current: string;
   counts?: Record<string, number>;
+  spaces?: SpaceRecord[];
 }
 
-/** 多白板：data/boards/<id>/ 下各自保存内容与版本，按需加载 */
+/** 多白板：data/boards/<id>/ 下各自保存内容与版本，按需加载。白板分属不同的空间，每个空间有一块方向白板 */
 export class BoardManager {
   private index: Index;
   private open = new Map<string, Promise<Workspace>>();
   private loaded = new Map<string, Workspace>();
   private file: string;
   onChange: (() => void) | undefined;
+  /** 空间是否正在整理方向（由调度器提供） */
+  isOrganizing: ((space: string) => boolean) | undefined;
 
   constructor(private dataDir = DATA_DIR) {
     this.file = join(dataDir, "boards.json");
@@ -31,8 +46,9 @@ export class BoardManager {
       this.index = { boards: [], current: "" };
       this.migrate();
     }
-    if (!this.index.boards.length) this.create(DEFAULT_NAME, false);
-    if (!this.index.boards.some((b) => b.id === this.index.current)) this.index.current = this.index.boards[0].id;
+    this.ensureSpaces();
+    if (!this.index.boards.some((b) => !b.kind)) this.create(DEFAULT_NAME, this.spaceList[0].id, false);
+    if (!this.index.boards.some((b) => b.id === this.index.current)) this.index.current = this.entryOf(this.spaceList[0].id);
     this.save();
   }
 
@@ -40,12 +56,27 @@ export class BoardManager {
   private migrate() {
     const old = join(this.dataDir, "board.json");
     if (!existsSync(old)) return;
-    const meta = this.create(guessName(old), false);
+    const meta = this.create(guessName(old), "", false);
     const dir = this.dir(meta.id);
     renameSync(old, join(dir, "board.json"));
     const versions = join(this.dataDir, "versions.json");
     if (existsSync(versions)) renameSync(versions, join(dir, "versions.json"));
     console.log(`[boards] 已迁移旧数据到白板「${meta.name}」`);
+  }
+
+  /** 还没有空间的旧数据：所有白板放进默认空间；每个空间补上方向白板 */
+  private ensureSpaces() {
+    this.index.spaces ??= [];
+    if (!this.index.spaces.length) this.createSpace(DEFAULT_SPACE, false);
+    const ids = new Set(this.spaceList.map((s) => s.id));
+    for (const b of this.index.boards) if (!ids.has(b.space)) b.space = this.spaceList[0].id;
+    for (const s of this.spaceList) {
+      if (!this.index.boards.some((b) => b.id === s.overview && b.kind === "overview")) s.overview = this.createOverview(s.id);
+    }
+  }
+
+  private get spaceList() {
+    return (this.index.spaces ??= []);
   }
 
   private dir(id: string) {
@@ -66,15 +97,24 @@ export class BoardManager {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
+  spaces(): SpaceMeta[] {
+    return this.spaceList.map(({ triedAt: _t, seen: _s, ...s }) => ({ ...s, ...(this.isOrganizing?.(s.id) ? { organizing: true } : {}) }));
+  }
+
   has(id: string) {
     return this.index.boards.some((b) => b.id === id);
+  }
+
+  private meta(id: string) {
+    return this.index.boards.find((b) => b.id === id);
   }
 
   async get(id: string): Promise<Workspace> {
     let p = this.open.get(id);
     if (!p) {
       mkdirSync(this.dir(id), { recursive: true });
-      const ws = new Workspace(id, this.dir(id));
+      const meta = this.meta(id);
+      const ws = new Workspace(id, this.dir(id), meta?.kind === "overview" ? this.reader(meta.space) : undefined);
       p = ws.init().then(() => {
         this.loaded.set(id, ws);
         this.watch(ws);
@@ -92,7 +132,7 @@ export class BoardManager {
       if (msg.type === "queue" || msg.type === "busy" || msg.type === "versions" || msg.type === "history") return;
       clearTimeout(timer);
       timer = setTimeout(() => {
-        const meta = this.index.boards.find((b) => b.id === ws.id);
+        const meta = this.meta(ws.id);
         if (!meta) return;
         meta.updatedAt = Date.now();
         this.index.counts = { ...this.index.counts, [ws.id]: ws.nodeCount };
@@ -110,9 +150,20 @@ export class BoardManager {
     this.save();
   }
 
-  create(name: string, notify = true): BoardMeta {
+  /** 白板所在的空间 */
+  spaceOf(id: string) {
+    return this.meta(id)?.space ?? this.spaceList[0].id;
+  }
+
+  /** 进入空间时打开的白板：最近更新的普通白板，没有时是方向白板 */
+  entryOf(space: string) {
+    const recent = this.list().find((b) => b.space === space && !b.kind);
+    return recent?.id ?? this.spaceRecord(space)?.overview ?? this.list()[0].id;
+  }
+
+  create(name: string, space: string, notify = true): BoardMeta {
     const now = Date.now();
-    const meta = { id: nanoid(8), name: name.trim() || DEFAULT_NAME, createdAt: now, updatedAt: now };
+    const meta = { id: nanoid(8), name: name.trim() || DEFAULT_NAME, createdAt: now, updatedAt: now, space };
     mkdirSync(this.dir(meta.id), { recursive: true });
     this.index.boards.push(meta);
     this.save();
@@ -120,8 +171,16 @@ export class BoardManager {
     return { ...meta, nodeCount: 0 };
   }
 
+  private createOverview(space: string) {
+    const now = Date.now();
+    const meta = { id: nanoid(8), name: OVERVIEW_NAME, createdAt: now, updatedAt: now, space, kind: "overview" as const };
+    mkdirSync(this.dir(meta.id), { recursive: true });
+    this.index.boards.push(meta);
+    return meta.id;
+  }
+
   rename(id: string, name: string) {
-    const meta = this.index.boards.find((b) => b.id === id);
+    const meta = this.meta(id);
     if (!meta || !name.trim()) return;
     meta.name = name.trim().slice(0, 40);
     this.save();
@@ -130,17 +189,113 @@ export class BoardManager {
 
   /** 删除白板；返回删除后应切换到的白板 id */
   async remove(id: string): Promise<string> {
+    const meta = this.meta(id);
+    if (!meta) return this.index.current;
+    if (meta.kind === "overview") throw new Error("方向白板不能单独删除，它随空间一起删除");
+    await this.drop(id);
+    if (this.index.current === id) this.index.current = this.entryOf(meta.space);
+    this.save();
+    this.onChange?.();
+    return this.index.current;
+  }
+
+  /** 关掉并删除一块白板的数据 */
+  private async drop(id: string) {
     const ws = await this.open.get(id);
     ws?.dispose();
     this.open.delete(id);
     this.loaded.delete(id);
     this.index.boards = this.index.boards.filter((b) => b.id !== id);
-    if (!this.index.boards.length) this.create(DEFAULT_NAME, false);
-    if (this.index.current === id) this.index.current = this.list()[0].id;
-    this.save();
     rmSync(this.dir(id), { recursive: true, force: true });
+  }
+
+  /** 把白板移到另一个空间 */
+  move(id: string, space: string) {
+    const meta = this.meta(id);
+    if (!meta || meta.kind === "overview" || !this.spaceRecord(space)) return;
+    meta.space = space;
+    this.save();
+    this.onChange?.();
+  }
+
+  createSpace(name: string, notify = true): SpaceRecord {
+    const id = nanoid(8);
+    const space: SpaceRecord = { id, name: name.trim().slice(0, 40) || "新空间", createdAt: Date.now(), overview: this.createOverview(id) };
+    this.spaceList.push(space);
+    this.save();
+    if (notify) this.onChange?.();
+    return space;
+  }
+
+  renameSpace(id: string, name: string) {
+    const s = this.spaceRecord(id);
+    if (!s || !name.trim()) return;
+    s.name = name.trim().slice(0, 40);
+    this.save();
+    this.onChange?.();
+  }
+
+  /** 删除空间（只能删没有白板的，连同方向白板）；返回删除后应切换到的白板 id */
+  async removeSpace(id: string): Promise<string> {
+    const s = this.spaceRecord(id);
+    if (!s) return this.index.current;
+    if (this.spaceList.length === 1) throw new Error("至少保留一个空间");
+    if (this.index.boards.some((b) => b.space === id && !b.kind)) throw new Error("空间里还有白板，先把它们移走或删除");
+    if (this.isOrganizing?.(id)) throw new Error("正在整理方向，稍后再删");
+    await this.drop(s.overview);
+    this.index.spaces = this.spaceList.filter((x) => x.id !== id);
+    if (!this.has(this.index.current)) this.index.current = this.entryOf(this.spaceList[0].id);
+    this.save();
     this.onChange?.();
     return this.index.current;
+  }
+
+  spaceRecords(): readonly SpaceRecord[] {
+    return this.spaceList;
+  }
+
+  spaceRecord(id: string) {
+    return this.spaceList.find((s) => s.id === id);
+  }
+
+  updateSpace(id: string, patch: Partial<Pick<SpaceRecord, "organizedAt" | "triedAt" | "seen">>) {
+    const s = this.spaceRecord(id);
+    if (!s) return;
+    Object.assign(s, patch);
+    this.save();
+    this.onChange?.();
+  }
+
+  /** 空间里的普通白板（不含方向白板），最近更新的在前 */
+  spaceBoards(space: string): SpaceBoard[] {
+    return this.list()
+      .filter((b) => b.space === space && !b.kind)
+      .map(({ id, name, createdAt, updatedAt, nodeCount }) => ({ id, name, createdAt, updatedAt, nodeCount }));
+  }
+
+  /** 一块白板最后一条修改记录的序号 */
+  lastSeq(id: string) {
+    return this.loaded.get(id)?.changes.lastSeq ?? lastSeqOf(join(this.dir(id), "changes.jsonl"));
+  }
+
+  /** 让前端刷新白板和空间列表 */
+  notify() {
+    this.onChange?.();
+  }
+
+  /** 方向白板读取所在空间：已加载的白板直接用内存里的，没加载的从文件读，不启动 agent */
+  private reader(space: string): SpaceReader {
+    const inSpace = (id: string) => {
+      const meta = this.meta(id);
+      return meta && meta.space === space && !meta.kind;
+    };
+    return {
+      name: () => this.spaceRecord(space)?.name ?? "",
+      boards: () => this.spaceBoards(space),
+      store: (id) => (inSpace(id) ? (this.loaded.get(id)?.store ?? new BoardStore(join(this.dir(id), "board.json"))) : undefined),
+      changes: (id) => (inSpace(id) ? (this.loaded.get(id)?.changes.all() ?? readChanges(join(this.dir(id), "changes.jsonl"))) : []),
+      seen: () => this.spaceRecord(space)?.seen ?? {},
+    };
   }
 
   /** 已加载的白板（切换模型时需要逐个更新） */

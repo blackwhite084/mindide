@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { client, type ClientState } from "./client.ts";
-import { ui } from "./ui.ts";
+import { ui, type MenuItem } from "./ui.ts";
+import type { BoardMeta, SpaceMeta } from "../../server/types.ts";
 
 /** 菜单里的单行输入表单（新建、重命名等） */
 export function TextForm({
@@ -64,73 +65,199 @@ export const ago = (t: number) => {
   return new Date(t).toLocaleDateString();
 };
 
-export function BoardSwitcher({ state }: { state: ClientState }) {
-  const current = state.boards.find((b) => b.id === state.board);
+/** 在按钮下方打开菜单；form 替换菜单内容 */
+function menuAt(e: React.MouseEvent) {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const at = { x: r.left, y: r.bottom + 6 };
+  return {
+    items: (items: MenuItem[]) => ui.openMenu({ ...at, items }),
+    form: (node: React.ReactNode) => ui.openMenu({ ...at, items: [], form: node }),
+  };
+}
+
+const currentSpace = (state: ClientState) => {
+  const board = state.boards.find((b) => b.id === state.board);
+  return state.spaces.find((s) => s.id === board?.space);
+};
+
+const organizedHint = (space: SpaceMeta | undefined) =>
+  space?.organizing ? "整理中…" : space?.organizedAt ? `整理于 ${ago(space.organizedAt)}` : "还没整理";
+
+export function SpaceSwitcher({ state }: { state: ClientState }) {
+  const space = currentSpace(state);
+  const boardsIn = (id: string) => state.boards.filter((b) => b.space === id && !b.kind).length;
 
   const open = (e: React.MouseEvent) => {
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const at = { x: r.left, y: r.bottom + 6 };
-    const form = (node: React.ReactNode) => ui.openMenu({ ...at, items: [], form: node });
-    ui.openMenu({
-      ...at,
-      items: [
-        { title: "白板" },
-        ...state.boards.map((b) => ({
-          label: `${b.id === state.board ? "● " : ""}${b.name}`,
-          hint: `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`,
-          onClick: () => b.id !== state.board && client.send({ type: "boards:switch", id: b.id }),
-        })),
-        { sep: true },
-        {
-          label: "新建白板",
-          onClick: () =>
-            form(
-              <TextForm
-                title="新建白板"
-                placeholder="白板名称（可留空，稍后按主题自动命名）"
-                confirm="创建"
-                allowEmpty
-                onSubmit={(name) => client.send({ type: "boards:create", name })}
-              />,
-            ),
-        },
-        ...(current
-          ? [
-              {
-                label: "重命名当前白板",
-                onClick: () =>
-                  form(
-                    <TextForm
-                      title="重命名"
-                      initial={current.name}
-                      confirm="保存"
-                      onSubmit={(name) => client.send({ type: "boards:rename", id: current.id, name })}
-                    />,
-                  ),
-              },
-              {
-                label: "删除当前白板",
-                danger: true,
-                onClick: () =>
-                  form(
-                    <TextForm
-                      title={`删除「${current.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
-                      confirm="删除"
-                      danger
-                      withInput={false}
-                      onSubmit={() => client.send({ type: "boards:delete", id: current.id })}
-                    />,
-                  ),
-              },
-            ]
-          : []),
-      ],
+    const menu = menuAt(e);
+    const empty = space && !boardsIn(space.id) && state.spaces.length > 1;
+    menu.items([
+      { title: "空间" },
+      ...state.spaces.map((s) => ({
+        label: `${s.id === space?.id ? "● " : ""}${s.name}`,
+        hint: `${boardsIn(s.id)} 块白板`,
+        onClick: () => s.id !== space?.id && client.send({ type: "spaces:switch", id: s.id }),
+      })),
+      { sep: true },
+      {
+        label: "新建空间",
+        onClick: () =>
+          menu.form(
+            <TextForm
+              title="新建空间"
+              placeholder="空间名称，例如某项工作"
+              confirm="创建"
+              onSubmit={(name) => client.send({ type: "spaces:create", name })}
+            />,
+          ),
+      },
+      ...(space
+        ? [
+            {
+              label: "重命名当前空间",
+              onClick: () =>
+                menu.form(
+                  <TextForm
+                    title="重命名空间"
+                    initial={space.name}
+                    confirm="保存"
+                    onSubmit={(name) => client.send({ type: "spaces:rename", id: space.id, name })}
+                  />,
+                ),
+            },
+          ]
+        : []),
+      // 只有空的空间可以删除，方向白板随之删除
+      ...(empty
+        ? [
+            {
+              label: "删除当前空间",
+              danger: true,
+              onClick: () =>
+                menu.form(
+                  <TextForm
+                    title={`删除空间「${space.name}」？它的方向白板也会一起删除。`}
+                    confirm="删除"
+                    danger
+                    withInput={false}
+                    onSubmit={() => client.send({ type: "spaces:delete", id: space.id })}
+                  />,
+                ),
+            },
+          ]
+        : []),
+    ]);
+  };
+
+  return (
+    <button className="board-switch ghost" onClick={open} title="切换空间">
+      {space?.name ?? "空间"} <span className="caret-down">▾</span>
+    </button>
+  );
+}
+
+export function BoardSwitcher({ state }: { state: ClientState }) {
+  const current = state.boards.find((b) => b.id === state.board);
+  const space = currentSpace(state);
+  const inSpace = state.boards.filter((b) => b.space === current?.space);
+  const overview = inSpace.find((b) => b.kind === "overview");
+
+  const open = (e: React.MouseEvent) => {
+    const menu = menuAt(e);
+    const others = state.spaces.filter((s) => s.id !== current?.space);
+    const item = (b: BoardMeta, label: string, hint: string) => ({
+      label: `${b.id === state.board ? "● " : ""}${label}`,
+      hint,
+      onClick: () => b.id !== state.board && client.send({ type: "boards:switch", id: b.id }),
     });
+    menu.items([
+      { title: space ? `「${space.name}」的白板` : "白板" },
+      ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space))] : []),
+      ...inSpace.filter((b) => !b.kind).map((b) => item(b, b.name, `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`)),
+      { sep: true },
+      {
+        label: "新建白板",
+        onClick: () =>
+          menu.form(
+            <TextForm
+              title="新建白板"
+              placeholder="白板名称（可留空，稍后按主题自动命名）"
+              confirm="创建"
+              allowEmpty
+              onSubmit={(name) => client.send({ type: "boards:create", name })}
+            />,
+          ),
+      },
+      ...(current
+        ? [
+            {
+              label: "重命名当前白板",
+              onClick: () =>
+                menu.form(
+                  <TextForm
+                    title="重命名"
+                    initial={current.name}
+                    confirm="保存"
+                    onSubmit={(name) => client.send({ type: "boards:rename", id: current.id, name })}
+                  />,
+                ),
+            },
+          ]
+        : []),
+      // 方向白板属于空间本身，不能移走或单独删除
+      ...(current && !current.kind
+        ? [
+            ...(others.length
+              ? [
+                  {
+                    label: "移到其他空间…",
+                    onClick: () =>
+                      menu.items([
+                        { title: `把「${current.name}」移到` },
+                        ...others.map((s) => ({ label: s.name, onClick: () => client.send({ type: "boards:move", id: current.id, space: s.id }) })),
+                      ]),
+                  },
+                ]
+              : []),
+            {
+              label: "删除当前白板",
+              danger: true,
+              onClick: () =>
+                menu.form(
+                  <TextForm
+                    title={`删除「${current.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
+                    confirm="删除"
+                    danger
+                    withInput={false}
+                    onSubmit={() => client.send({ type: "boards:delete", id: current.id })}
+                  />,
+                ),
+            },
+          ]
+        : []),
+    ]);
   };
 
   return (
     <button className="board-switch ghost" onClick={open} title="切换白板">
+      {current?.kind === "overview" && "◆ "}
       {current?.name ?? "白板"} <span className="caret-down">▾</span>
+    </button>
+  );
+}
+
+/** 方向白板上：立即整理（平时后台会定期自动整理） */
+export function OrganizeButton({ state }: { state: ClientState }) {
+  const current = state.boards.find((b) => b.id === state.board);
+  const space = currentSpace(state);
+  if (current?.kind !== "overview" || !space) return null;
+  return (
+    <button
+      className="ghost new-board"
+      disabled={space.organizing}
+      title={`从空间里所有白板整理整体的思考方向；平时会在你停下来后定期自动整理。${organizedHint(space)}`}
+      onClick={() => client.send({ type: "overview:organize", space: space.id })}
+    >
+      {space.organizing ? "整理中…" : "↻ 整理方向"}
     </button>
   );
 }

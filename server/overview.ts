@@ -1,0 +1,245 @@
+// 方向白板：每个空间一块，AI 定期从空间里所有白板的内容和修改记录，整理出整体的思考方向。
+// 方向白板上的 AI 可以读空间里的其他白板（space_boards / space_board_read），但只改方向白板自己
+import { Type } from "typebox";
+import { defineTool } from "./activity.ts";
+import { changeText } from "./changes.ts";
+import { firstLine, type BoardStore } from "./store.ts";
+import type { BoardManager } from "./boards.ts";
+import type { Change, Task } from "./types.ts";
+
+export interface SpaceBoard {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+  nodeCount: number;
+}
+
+/** 方向白板读取所在空间的其他白板（只读） */
+export interface SpaceReader {
+  name(): string;
+  /** 空间里的普通白板（不含方向白板），最近更新的在前 */
+  boards(): SpaceBoard[];
+  /** 一块白板的内容；不在这个空间时返回 undefined */
+  store(id: string): BoardStore | undefined;
+  /** 一块白板的全部修改记录，旧的在前 */
+  changes(id: string): Change[];
+  /** 上次整理时每块白板记到的修改序号；没整理过时为空 */
+  seen(): Record<string, number>;
+}
+
+const DAY = 86_400_000;
+
+const date = (t: number) => {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+};
+
+const ago = (t: number, now: number) => {
+  const h = (now - t) / 3_600_000;
+  if (h < 1) return "1 小时内";
+  if (h < 24) return `${Math.round(h)} 小时前`;
+  return `${Math.round(h / 24)} 天前`;
+};
+
+const result = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
+
+/** 一块白板最上层的主题标题 */
+function topics(store: BoardStore, max = 8) {
+  const roots = store.children(null).filter((n) => !n.draft && !n.scope);
+  const titles = roots.slice(0, max).map((n) => n.title || firstLine(n.md, 16) || "未命名");
+  return titles.join("、") + (roots.length > max ? ` 等 ${roots.length} 个` : "");
+}
+
+export function createSpaceTools(space: SpaceReader) {
+  const mustStore = (id: string) => {
+    const store = space.store(id);
+    if (!store) throw new Error(`白板 ${id} 不在这个空间里，先用 space_boards 查看`);
+    return store;
+  };
+
+  const boards = defineTool({
+    name: "space_boards",
+    label: "查看空间",
+    description:
+      "列出所在空间里的每块白板（不含方向白板）：id、名称、节点数、创建时间、最近改动、近 7 天 / 30 天的改动次数、上次整理方向后的改动次数，以及最上层的主题。用来判断哪些方向在升温、哪些在冷却。",
+    parameters: Type.Object({}),
+    activity: () => ({ label: "查看空间里的白板" }),
+    execute: async () => {
+      const now = Date.now();
+      const seen = space.seen();
+      const list = space.boards();
+      if (!list.length) return result(`空间「${space.name()}」里还没有白板`);
+      const lines = list.map((b) => {
+        const changes = space.changes(b.id);
+        const count = (days: number) => changes.filter((c) => c.at > now - days * DAY).length;
+        const since = b.id in seen ? `上次整理后 ${changes.filter((c) => c.seq > seen[b.id]).length} 次` : "上次整理后新出现";
+        const store = space.store(b.id);
+        const main = store ? topics(store) : "";
+        return (
+          `- [${b.id}]「${b.name}」 ${b.nodeCount} 个节点 · 建于 ${date(b.createdAt)} · 最近改动 ${ago(b.updatedAt, now)} · ` +
+          `近 7 天 ${count(7)} 次 / 近 30 天 ${count(30)} 次 · ${since}${main ? `\n  主题：${main}` : ""}`
+        );
+      });
+      const first = Math.min(...list.flatMap((b) => space.changes(b.id).slice(0, 1).map((c) => c.at)), now);
+      const note = `\n\n注意：改动次数只统计有修改记录以来的（最早一条在 ${date(first)}）；更早的白板以「最近改动」时间判断活跃度，不要因为次数是 0 就当作冷却。`;
+      return result(`空间「${space.name()}」共 ${list.length} 块白板（最近更新的在前）：\n${lines.join("\n")}${note}`);
+    },
+  });
+
+  const read = defineTool({
+    name: "space_board_read",
+    label: "读取白板",
+    description:
+      "读取空间里另一块白板：整棵思维树的结构（标题和摘要），以及修改记录（上次整理后的；没有时给最近的）。只读，不能修改那块白板。",
+    parameters: Type.Object({
+      id: Type.String({ description: "白板 id（space_boards 里方括号中的）" }),
+      changes: Type.Optional(Type.Number({ description: "最多返回几条修改记录，默认 40" })),
+    }),
+    activity: ({ id }) => {
+      const name = id ? space.boards().find((b) => b.id === id)?.name : undefined;
+      return { label: `读取白板「${name ?? id ?? ""}」` };
+    },
+    execute: async (_id, { id, changes: limit }) => {
+      const store = mustStore(id);
+      const meta = space.boards().find((b) => b.id === id)!;
+      const all = space.changes(id);
+      const seen = space.seen()[id];
+      const fresh = seen === undefined ? [] : all.filter((c) => c.seq > seen);
+      const shown = (fresh.length ? fresh : all).slice(-(limit ?? 40));
+      const name = (nid: string) => {
+        const n = store.get(nid);
+        return n ? `「${n.title || firstLine(n.md, 16)}」` : `[${nid}]`;
+      };
+      const head = fresh.length
+        ? `上次整理后的修改记录（共 ${fresh.length} 条，显示最近 ${shown.length} 条）`
+        : `最近的修改记录（共 ${all.length} 条，显示最近 ${shown.length} 条）`;
+      const log = shown.length ? shown.map((c) => changeText(c, name, 120)).join("\n") : "（没有修改记录）";
+      return result(`白板 [${id}]「${meta.name}」\n\n[结构]\n${store.outline(200)}\n\n[${head}]\n${log}`);
+    },
+  });
+
+  return [boards, read];
+}
+
+const DIRECTION_RULES = `方向白板的写法：
+- 不重复某一块白板的内容，而是从空间里所有白板的整体来看：用户在往哪些方向思考，这些方向之间是什么关系，哪些在升温、哪些在冷却。
+- 每个根节点（主题）是一个方向：标题说清方向本身（如「用类比模型理解宏观」），不要直接用白板名；摘要一句话写现在走到了哪里。
+- 方向下面长分支：子方向、正在推进的线索、关键结论、悬而未决的问题、下一步。一般 2~3 层，写判断和走向，不要抄白板里的细节。
+- 方向和分支的正文里用链接标出依据的白板：[白板名](#board=白板id)，用户点击就能跳过去。一块白板可以出现在多个方向里。
+- 方向用标签标出状态，只用这几个：萌芽（刚冒出来的单点）、升温（最近明显活跃）、持续（稳定推进）、冷却（一段时间没有动静）、临时（一次性的、和主线无关，如测试、生活杂事）。
+- 方向是一棵会生长的树：归不进现有方向的新白板或新想法，先作为一个小的新根（萌芽）；长大了就展开分支；后来发现属于某个方向，就用 canvas_move_node 挂过去；两个方向合流时合并，一个方向分化时拆开。方向之间的关系（支撑、延伸、冲突、取代）用 canvas_link 连线。
+- 方向多了（大约 6 个以上）用 canvas_group 按大类分组（如不同的工作线、学习、生活）。`;
+
+/** 方向白板上的 AI（主对话和后台任务）额外的 system prompt */
+export const overviewPrompt = (space: SpaceReader) => `
+
+[方向白板]
+这块白板是空间「${space.name()}」的方向白板。
+${DIRECTION_RULES}
+- 用 space_boards 看空间里每块白板的概况和活跃度，用 space_board_read 读某块白板的结构和修改记录。其他白板只能读、不能改，改动只发生在这块方向白板上。
+- 后台会定期自动整理这块白板（调度板里的「整理方向」任务）；用户也可能在这里和你讨论整体方向、要你调整。`;
+
+/** 整理任务的说明。touched：用户亲手新建或改过的节点 */
+function organizeInstructions(manual: boolean, touched: string[]) {
+  const mine = touched.length
+    ? `\n- 下面这些节点是用户亲手新建或改过的，代表用户自己的判断：不要改它们的标题和正文，不要删除或移动，可以在下面补充分支、调整状态标签。\n${touched.map((t) => `  - ${t}`).join("\n")}`
+    : "";
+  return `${manual ? "用户要求现在整理一次方向。" : "这是定期的自动整理：用户最近在空间里的白板上有了新的改动。"}
+
+## 1. 看变化
+- 用 space_boards 看每块白板的活跃度、上次整理后的改动数，以及新出现的白板。
+- 对上次整理后有改动的白板和新白板，用 space_board_read 读它的结构和修改记录，看清这段时间想了什么、往哪里推进、放弃了什么。没有变化的白板不必再读。
+- 白板索引就是方向白板现在的样子。
+
+## 2. 更新方向树
+- 方向白板为空时（第一次整理），从所有白板整理出初始的方向树。
+- 否则在现有结构上增量调整：改摘要、补分支、换标签、调整层级和连线。不要推倒重建，已有的方向原地修改，这样用户能看出方向是怎么演变的。
+- 按这段时间的活跃度更新状态标签：最近改动多的标升温，长时间没有动静的标冷却。冷却的方向保留，不要删除；只有依据的白板都不在了、方向也没有意义了才删除。
+- 链接到已经不在空间里的白板（space_boards 里没有）的，去掉或更新链接。${mine}
+
+## 3. 收尾
+最终回答用两三句话说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）。`;
+}
+
+/** 多久检查一次 */
+const CHECK_MS = 10 * 60_000;
+/** 启动后第一次检查 */
+const FIRST_MS = 60_000;
+/** 两次自动整理至少间隔 */
+const MIN_GAP = 6 * 3_600_000;
+/** 空间里最后一次改动之后安静多久才整理，避免打断正在进行的思考 */
+const QUIET = 15 * 60_000;
+/** 改动累计到这么多就整理 */
+const ENOUGH = 40;
+/** 有改动但不多时，距上次整理超过这么久也整理 */
+const STALE = DAY;
+
+/** 自动整理：空间里有新白板、改动累计够多或隔了足够久，且最近安静下来时，在方向白板上派一个后台任务 */
+export class OverviewScheduler {
+  private running = new Set<string>();
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(private boards: BoardManager) {}
+
+  start() {
+    this.timer = setTimeout(() => {
+      this.tick();
+      this.timer = setInterval(() => this.tick(), CHECK_MS);
+    }, FIRST_MS);
+  }
+
+  stop() {
+    clearTimeout(this.timer);
+    clearInterval(this.timer);
+  }
+
+  isRunning(space: string) {
+    return this.running.has(space);
+  }
+
+  private tick() {
+    for (const s of this.boards.spaceRecords()) {
+      if (this.due(s.id)) this.organize(s.id, false).catch((err) => console.error(`[overview] ${s.name}`, err));
+    }
+  }
+
+  private due(id: string) {
+    const s = this.boards.spaceRecord(id);
+    if (!s || this.running.has(id)) return false;
+    const list = this.boards.spaceBoards(id).filter((b) => b.nodeCount);
+    if (!list.length) return false;
+    const now = Date.now();
+    if (now - (s.triedAt ?? 0) < MIN_GAP) return false;
+    if (now - Math.max(...list.map((b) => b.updatedAt)) < QUIET) return false;
+    const seen = s.seen ?? {};
+    if (list.some((b) => !(b.id in seen))) return true;
+    const pending = list.reduce((n, b) => n + Math.max(0, this.boards.lastSeq(b.id) - seen[b.id]), 0);
+    return pending >= ENOUGH || (pending > 0 && now - (s.organizedAt ?? 0) >= STALE);
+  }
+
+  /** 整理一次；manual：用户点了「整理方向」 */
+  async organize(id: string, manual: boolean) {
+    const s = this.boards.spaceRecord(id);
+    if (!s || this.running.has(id)) return;
+    this.running.add(id);
+    this.boards.notify();
+    try {
+      const ws = await this.boards.get(s.overview);
+      // 用户正在方向白板上和 AI 对话：自动整理等下次
+      if (!manual && ws.main.busy) return;
+      const seen = Object.fromEntries(this.boards.spaceBoards(id).map((b) => [b.id, this.boards.lastSeq(b.id)]));
+      this.boards.updateSpace(id, { triedAt: Date.now() });
+      const touched = ws.changes
+        .touchedBy("user")
+        .map((nid) => ws.store.get(nid))
+        .filter((n) => n && !n.draft)
+        .map((n) => `[${n!.id}]「${n!.title || firstLine(n!.md, 16) || "未命名"}」`);
+      const task: Task = await ws.runTask("整理方向", organizeInstructions(manual, touched));
+      if (task.status === "done") this.boards.updateSpace(id, { organizedAt: Date.now(), seen });
+    } finally {
+      this.running.delete(id);
+      this.boards.notify();
+    }
+  }
+}

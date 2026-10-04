@@ -1,6 +1,7 @@
 import type {
   Board,
   BoardMeta,
+  SpaceMeta,
   ModelInfo,
   SkillInfo,
   CommandInfo,
@@ -42,6 +43,7 @@ export interface ClientState {
   versions: VersionMeta[];
   head: string | null;
   boards: BoardMeta[];
+  spaces: SpaceMeta[];
   board: string;
   skills: SkillInfo[];
   commands: CommandInfo[];
@@ -80,6 +82,7 @@ class Client {
     versions: [],
     head: null,
     boards: [],
+    spaces: [],
     board: "",
     skills: [],
     commands: [],
@@ -171,7 +174,7 @@ class Client {
         break;
       case "boards":
         if (msg.current !== s.board) this.set({ view: loadView(msg.current) });
-        this.set({ boards: msg.boards, board: msg.current });
+        this.set({ boards: msg.boards, spaces: msg.spaces, board: msg.current });
         break;
       case "skills":
         this.set({ skills: msg.skills });
