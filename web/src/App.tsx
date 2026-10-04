@@ -133,9 +133,13 @@ function Shell() {
               <br />
               你在其他白板上停下来一会儿后，AI 会自动整理；也可以现在就开始。
             </div>
-            <button className="primary" disabled={overviewSpace.organizing} onClick={() => client.send({ type: "overview:organize", space: overviewSpace.id })}>
-              {overviewSpace.organizing ? "整理中…" : "↻ 现在整理"}
-            </button>
+            {state.boards.some((b) => b.space === overviewSpace.id && !b.kind && b.nodeCount > 0) ? (
+              <button className="primary" disabled={overviewSpace.organizing} onClick={() => client.send({ type: "overview:organize", space: overviewSpace.id })}>
+                {overviewSpace.organizing ? "整理中…" : "↻ 现在整理"}
+              </button>
+            ) : (
+              <div className="muted">空间里的白板还没有内容，先去写点东西吧。</div>
+            )}
           </div>
         )}
         {state.nodes.size === 0 && !overviewSpace && (
