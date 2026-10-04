@@ -914,3 +914,4 @@ button.crumb:hover { color: var(--text); background: var(--node-2); }
 .organize-note { flex: 1; min-width: 200px; color: var(--muted); max-height: 7em; overflow-y: auto; }
 .organize-note .md p { margin: 0 0 4px; }
 .organize-actions { display: flex; gap: 4px; }
+.new-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-left: 5px; vertical-align: middle; }

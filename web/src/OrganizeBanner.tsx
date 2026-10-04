@@ -1,17 +1,8 @@
 import { useState } from "react";
 import { client, type ClientState } from "./client.ts";
+import { markOrganizeSeen, organizeUnseen } from "./organize.ts";
 import { ago } from "./TopbarMenus.tsx";
 import { Markdown } from "./MdNode.tsx";
-
-const key = (space: string) => `organize-seen:${space}`;
-
-function seenAt(space: string) {
-  try {
-    return Number(localStorage.getItem(key(space)) ?? 0);
-  } catch {
-    return 0;
-  }
-}
 
 /** 方向白板顶部：上次整理在方向上改了什么，可以和整理前对比；看过关掉后，下次整理再出现 */
 export function OrganizeBanner({ state }: { state: ClientState }) {
@@ -28,18 +19,16 @@ export function OrganizeBanner({ state }: { state: ClientState }) {
     );
   }
   const at = space.organizedAt;
-  if (!at || !space.organizedNote || seenAt(space.id) >= at) return null;
+  if (!at || !organizeUnseen(space)) return null;
   const dismiss = () => {
-    try {
-      localStorage.setItem(key(space.id), String(at));
-    } catch {}
+    markOrganizeSeen(space);
     rerender((n) => n + 1);
   };
   return (
     <div className="organize-banner">
       <span className="organize-title">◆ 上次整理 · {ago(at)}</span>
       <div className="organize-note">
-        <Markdown md={space.organizedNote} />
+        <Markdown md={space.organizedNote ?? ""} />
       </div>
       <span className="organize-actions">
         {space.organizedFrom && (

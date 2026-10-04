@@ -2,6 +2,7 @@ import { useState } from "react";
 import { client, type ClientState } from "./client.ts";
 import { ui, type MenuItem } from "./ui.ts";
 import { tagColor } from "./Tags.tsx";
+import { organizeUnseen } from "./organize.ts";
 import type { BoardMeta, SpaceMeta } from "../../server/types.ts";
 
 /** 菜单里的单行输入表单（新建、重命名等） */
@@ -82,7 +83,11 @@ const currentSpace = (state: ClientState) => {
 };
 
 const organizedHint = (space: SpaceMeta | undefined) =>
-  space?.organizing ? "整理中…" : space?.organizedAt ? `整理于 ${ago(space.organizedAt)}` : "还没整理";
+  space?.organizing
+    ? "整理中…"
+    : space?.organizedAt
+      ? `${organizeUnseen(space) ? "有新整理 · " : "整理于 "}${ago(space.organizedAt)}`
+      : "还没整理";
 
 export function SpaceSwitcher({ state }: { state: ClientState }) {
   const space = currentSpace(state);
@@ -243,7 +248,9 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
   return (
     <button className="board-switch ghost" onClick={open} title="切换白板">
       {current?.kind === "overview" && "◆ "}
-      {current?.name ?? "白板"} <span className="caret-down">▾</span>
+      {current?.name ?? "白板"}
+      {current?.kind !== "overview" && organizeUnseen(space) && <span className="new-dot" title="方向白板有新的整理结果" />}{" "}
+      <span className="caret-down">▾</span>
     </button>
   );
 }
