@@ -288,6 +288,8 @@ export interface BoardMeta {
 export interface SpaceMeta {
   id: string;
   name: string;
+  /** 这个空间是做什么的：给整理方向的 AI 一个参照，判断什么是主线 */
+  description?: string;
   createdAt: number;
   /** 方向白板的 id */
   overview: string;
@@ -491,6 +493,7 @@ export type ClientMsg =
   | { type: "spaces:switch"; id: string }
   | { type: "spaces:create"; name: string }
   | { type: "spaces:rename"; id: string; name: string }
+  | { type: "spaces:describe"; id: string; description: string }
   /** 只能删除没有白板的空间（方向白板随空间一起删除） */
   | { type: "spaces:delete"; id: string }
   /** 立即整理空间的方向白板 */

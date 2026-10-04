@@ -130,6 +130,21 @@ export function SpaceSwitcher({ state }: { state: ClientState }) {
                   />,
                 ),
             },
+            {
+              label: "空间说明…",
+              hint: space.description ? "已写" : "帮 AI 判断主线",
+              onClick: () =>
+                menu.form(
+                  <TextForm
+                    title="这个空间是做什么的？整理方向时 AI 会按它判断什么是主线"
+                    initial={space.description ?? ""}
+                    placeholder="例如：数字员工产品的研发与商业化"
+                    confirm="保存"
+                    allowEmpty
+                    onSubmit={(description) => client.send({ type: "spaces:describe", id: space.id, description })}
+                  />,
+                ),
+            },
           ]
         : []),
       // 只有空的空间可以删除，方向白板随之删除

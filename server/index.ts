@@ -212,8 +212,14 @@ async function handle(msg: ClientMsg, ws: Workspace, attach: (id: string) => Pro
       return;
     }
     case "spaces:rename":
-      boards.renameSpace(msg.id, msg.name);
+    case "spaces:describe": {
+      if (msg.type === "spaces:rename") boards.renameSpace(msg.id, msg.name);
+      else boards.describeSpace(msg.id, msg.description);
+      // 空间名和说明写在方向白板的 system prompt 里
+      const overview = boards.loadedOverview(msg.id);
+      overview?.main.refreshSystemPrompt();
       return;
+    }
     case "spaces:delete": {
       const next = await boards.removeSpace(msg.id);
       if (!boards.has(ws.id)) await attach(next);

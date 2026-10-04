@@ -301,6 +301,14 @@ export class BoardManager {
     this.onChange?.();
   }
 
+  describeSpace(id: string, description: string) {
+    const s = this.spaceRecord(id);
+    if (!s) return;
+    s.description = description.trim().slice(0, 300) || undefined;
+    this.save();
+    this.onChange?.();
+  }
+
   /** 删除空间（只能删没有白板的，连同方向白板）；返回删除后应切换到的白板 id */
   async removeSpace(id: string): Promise<string> {
     const s = this.spaceRecord(id);
@@ -357,11 +365,18 @@ export class BoardManager {
     };
     return {
       name: () => this.spaceRecord(space)?.name ?? "",
+      description: () => this.spaceRecord(space)?.description,
       boards: () => this.spaceBoards(space),
       store: (id) => (inSpace(id) ? (this.loaded.get(id)?.store ?? new BoardStore(join(this.dir(id), "board.json"))) : undefined),
       changes: (id) => (inSpace(id) ? (this.loaded.get(id)?.changes.all() ?? readChanges(join(this.dir(id), "changes.jsonl"))) : []),
       seen: () => this.spaceRecord(space)?.seen ?? {},
     };
+  }
+
+  /** 空间的方向白板，已加载时 */
+  loadedOverview(space: string) {
+    const s = this.spaceRecord(space);
+    return s ? this.loaded.get(s.overview) : undefined;
   }
 
   /** 已加载的白板（切换模型时需要逐个更新） */

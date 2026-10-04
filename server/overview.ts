@@ -18,6 +18,8 @@ export interface SpaceBoard {
 /** 方向白板读取所在空间的其他白板（只读） */
 export interface SpaceReader {
   name(): string;
+  /** 用户写的空间说明 */
+  description(): string | undefined;
   /** 空间里的普通白板（不含方向白板），最近更新的在前 */
   boards(): SpaceBoard[];
   /** 一块白板的内容；不在这个空间时返回 undefined */
@@ -137,7 +139,7 @@ const DIRECTION_RULES = `方向白板的写法：
 export const overviewPrompt = (space: SpaceReader) => `
 
 [方向白板]
-这块白板是空间「${space.name()}」的方向白板。
+这块白板是空间「${space.name()}」的方向白板。${space.description() ? `\n用户对这个空间的说明：${space.description()}\n按这个说明判断什么是主线、什么是临时的旁支。` : ""}
 ${DIRECTION_RULES}
 - 用 space_boards 看空间里每块白板的概况和活跃度，用 space_board_read 读某块白板的结构和修改记录。其他白板只能读、不能改，改动只发生在这块方向白板上。
 - 后台会定期自动整理这块白板（调度板里的「整理方向」任务）；用户也可能在这里和你讨论整体方向、要你调整。`;
