@@ -330,7 +330,7 @@ export function OrganizeButton({ state }: { state: ClientState }) {
   if (current?.kind !== "overview" || !space) return null;
   return (
     <button
-      className="ghost new-board"
+      className="tool-btn accent"
       disabled={space.organizing}
       title={`从空间里所有白板整理整体的思考方向；平时会在你停下来后定期自动整理。${organizedHint(space)}`}
       onClick={() => client.send({ type: "overview:organize", space: space.id })}
@@ -340,11 +340,11 @@ export function OrganizeButton({ state }: { state: ClientState }) {
   );
 }
 
-/** 顶栏上显眼的「新白板」按钮 */
+/** 顶栏上紧挨白板名的「新白板」按钮 */
 export function NewBoardButton() {
   return (
     <button
-      className="ghost new-board"
+      className="icon-btn new-board"
       title="新建白板"
       onClick={(e) => {
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -364,7 +364,20 @@ export function NewBoardButton() {
         });
       }}
     >
-      ＋ 新白板
+      ＋
+    </button>
+  );
+}
+
+/** 顶栏「⋯」：不常用的入口 */
+export function MoreMenu({ onSkills }: { onSkills: () => void }) {
+  return (
+    <button
+      className="icon-btn"
+      title="更多"
+      onClick={(e) => menuAt(e).items([{ label: "技能 · 命令…", hint: "启用或禁用技能与命令", onClick: onSkills }])}
+    >
+      ⋯
     </button>
   );
 }

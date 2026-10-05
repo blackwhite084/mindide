@@ -11,7 +11,7 @@ import { FileMenu } from "./FileMenu.tsx";
 import { SearchPalette } from "./SearchPalette.tsx";
 import { SkillsPanel } from "./SkillsPanel.tsx";
 import { SourcesPanel } from "./SourcesPanel.tsx";
-import { BoardSwitcher, DirectionChips, ModelMenu, NewBoardButton, OrganizeButton, SpaceSwitcher } from "./TopbarMenus.tsx";
+import { BoardSwitcher, DirectionChips, ModelMenu, MoreMenu, NewBoardButton, OrganizeButton, SpaceSwitcher } from "./TopbarMenus.tsx";
 import { OutlinePanel } from "./OutlinePanel.tsx";
 import { OrganizeBanner } from "./OrganizeBanner.tsx";
 import { VersionPanel } from "./VersionPanel.tsx";
@@ -80,49 +80,67 @@ function Shell() {
           <SpaceSwitcher state={state} />
           <span className="brand-sep">/</span>
           <BoardSwitcher state={state} />
-          <DirectionChips state={state} />
           <NewBoardButton />
-          <OrganizeButton state={state} />
+          <DirectionChips state={state} />
         </div>
         <div className="topbar-actions">
-          <div className="seg-toggle small">
-            <button title="撤销 ⌘Z" disabled={!state.history.undo} onClick={() => client.send({ type: "undo" })}>
-              ↶ 撤销
-            </button>
-            <button title="重做 ⇧⌘Z" disabled={!state.history.redo} onClick={() => client.send({ type: "redo" })}>
-              ↷ 重做
-            </button>
-          </div>
+          <button className="search-pill" title="搜索节点 ⌘K" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}>
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+              <circle cx="7" cy="7" r="5" />
+              <path d="M11 11l3.5 3.5" />
+            </svg>
+            <span className="search-pill-text">搜索节点…</span>
+            <span className="kbd">⌘K</span>
+          </button>
+          <span className="topbar-sep" />
           <ModelMenu state={state} />
-          <div className="seg-toggle small" title="节点默认显示摘要还是全文">
-            <button className={detail === "summary" ? "on" : ""} onClick={() => setDetail("summary")}>
-              摘要
-            </button>
-            <button className={detail === "full" ? "on" : ""} onClick={() => setDetail("full")}>
-              全文
-            </button>
-          </div>
-          <label className="toggle" title="AI 修改节点时镜头自动跟过去">
-            <input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />
-            跟随 AI
-          </label>
-          <button className="ghost" onClick={() => rf.fitView({ duration: 400, maxZoom: 1 })}>
-            全览
-          </button>
-          <button className="ghost" title="搜索节点" onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}>
-            搜索 <span className="kbd">⌘K</span>
-          </button>
-          <button className="ghost" title="查看、启用或禁用技能（和它们自带的组件）与命令" onClick={() => setSkillsOpen(true)}>
-            技能 · 命令
-          </button>
           <FileMenu selected={selected} />
-          <button className="ghost" onClick={() => setPanel(!panel)}>
-            {panel ? "隐藏侧栏" : "侧栏"}
+          <MoreMenu onSkills={() => setSkillsOpen(true)} />
+          <button className={`icon-btn ${panel ? "on" : ""}`} title={panel ? "隐藏侧栏" : "显示侧栏"} onClick={() => setPanel(!panel)}>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+              <path d="M10 2.5v11" />
+              {panel && <path d="M10 2.5h2.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H10z" fill="currentColor" stroke="none" opacity="0.45" />}
+            </svg>
           </button>
         </div>
       </header>
       <main className="stage">
         <Canvas state={state} follow={follow} detail={detail} onSelectionChange={onSelectionChange} />
+        {/* 画布操作：贴在画布右上角，和应用级入口分开 */}
+        <div className="canvas-toolbar">
+          <OrganizeButton state={state} />
+          <div className="tool-group">
+            <button className="tool-btn icon" title="撤销 ⌘Z" disabled={!state.history.undo} onClick={() => client.send({ type: "undo" })}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M5.5 3 2.5 6l3 3" />
+                <path d="M2.5 6H10a3.5 3.5 0 0 1 0 7H7" />
+              </svg>
+            </button>
+            <button className="tool-btn icon" title="重做 ⇧⌘Z" disabled={!state.history.redo} onClick={() => client.send({ type: "redo" })}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M10.5 3l3 3-3 3" />
+                <path d="M13.5 6H6a3.5 3.5 0 0 0 0 7h3" />
+              </svg>
+            </button>
+          </div>
+          <div className="tool-group" title="节点默认显示摘要还是全文">
+            <button className={`tool-btn ${detail === "summary" ? "on" : ""}`} onClick={() => setDetail("summary")}>
+              摘要
+            </button>
+            <button className={`tool-btn ${detail === "full" ? "on" : ""}`} onClick={() => setDetail("full")}>
+              全文
+            </button>
+          </div>
+          <div className="tool-group">
+            <button className={`tool-btn ${follow ? "on" : ""}`} title="AI 修改节点时镜头自动跟过去" onClick={() => setFollow(!follow)}>
+              ◎ 跟随 AI
+            </button>
+            <button className="tool-btn icon" title="全览：镜头看全部节点" onClick={() => rf.fitView({ duration: 400, maxZoom: 1 })}>
+              ⤢
+            </button>
+          </div>
+        </div>
         <CompareBanner state={state} />
         <OrganizeBanner state={state} />
         {state.nodes.size === 0 && overviewSpace && (
