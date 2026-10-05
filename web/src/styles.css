@@ -58,6 +58,14 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 .status-dot.busy { background: var(--edit); animation: pulse 1.2s ease-in-out infinite; }
 .status-dot.off { background: var(--danger); }
 .topbar-actions { display: flex; align-items: center; gap: 6px; }
+/* 窗口窄时：按钮不折行；左边只让白板名、方向标签收缩，不会小于必要的宽度；右边的按钮放不下时横向滚动，不盖住左边 */
+.topbar { gap: 12px; }
+.topbar button, .topbar .toggle { white-space: nowrap; }
+.brand > * { flex-shrink: 0; }
+.brand > .board-switch { flex-shrink: 1; min-width: 5em; }
+.brand > .direction-chips { flex-shrink: 1; min-width: 0; overflow: hidden; }
+.topbar-actions { min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.topbar-actions > * { flex-shrink: 0; }
 .toggle { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin-right: 6px; cursor: pointer; }
 .stage { position: relative; overflow: hidden; }
 .hint {
@@ -464,9 +472,18 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 }
 .ctx-item:hover { background: var(--node-2); }
 .ctx-item.danger { color: var(--danger); }
-.ctx-hint { font-size: 11px; color: var(--muted); }
+.ctx-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-item.active { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.ctx-item.active .ctx-label { color: var(--accent); font-weight: 500; }
+.ctx-item.indent { padding-left: 22px; }
+.ctx-hint { font-size: 11px; color: var(--muted); flex-shrink: 0; white-space: nowrap; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .ctx-title { font-size: 11.5px; color: var(--muted); padding: 4px 10px 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 分组标题：不能点，用灰色；靠加粗和 ◆ 与下面缩进的项区分，组与组之间留出空隙 */
+.ctx-title.group { max-width: none; font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 8px 10px 3px; }
+.ctx-title.group::before { content: "◆"; color: color-mix(in srgb, var(--accent) 60%, var(--muted)); font-size: 9px; margin-right: 6px; vertical-align: 1px; }
+.ctx-title.group.muted-group { font-weight: 500; }
+.ctx-title.group.muted-group::before { color: var(--muted); }
 
 .rel-form { display: flex; flex-direction: column; gap: 8px; padding: 8px; width: 260px; }
 .rel-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
@@ -551,7 +568,7 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 .board-switch { font-weight: 500; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .caret-down { font-size: 10px; color: var(--muted); }
 .model-btn { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctx-menu { max-height: 70vh; overflow-y: auto; }
+.ctx-menu { max-height: 70vh; overflow-y: auto; max-width: min(360px, calc(100vw - 16px)); }
 .rel-form > input { background: var(--bg); border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px; outline: none; font-size: 13px; }
 .rel-form > input:focus { border-color: var(--accent); }
 .rel-form .ctx-title { white-space: normal; padding: 0 0 2px; font-size: 12.5px; color: var(--text); }

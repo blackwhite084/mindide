@@ -51,17 +51,24 @@ export function ContextMenu() {
       {menu.form ??
         menu.items.map((item, i) => {
           if ("sep" in item) return <div key={i} className="ctx-sep" />;
-          if ("title" in item) return <div key={i} className="ctx-title">{item.title}</div>;
+          if ("title" in item)
+            return (
+              <div key={i} className={`ctx-title ${item.group ? "group" : ""} ${item.muted ? "muted-group" : ""}`} title={item.title}>
+                {item.title}
+              </div>
+            );
           return (
             <button
               key={i}
-              className={`ctx-item ${item.danger ? "danger" : ""}`}
+              className={`ctx-item ${item.danger ? "danger" : ""} ${item.active ? "active" : ""} ${item.indent ? "indent" : ""}`}
               onClick={() => {
                 ui.closeMenu();
                 item.onClick();
               }}
             >
-              <span>{item.label}</span>
+              <span className="ctx-label" title={item.label}>
+                {item.label}
+              </span>
               {item.hint && <span className="ctx-hint">{item.hint}</span>}
             </button>
           );

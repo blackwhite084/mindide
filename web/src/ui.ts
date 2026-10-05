@@ -1,9 +1,19 @@
 /** 跨组件的画布操作与右键菜单状态 */
 
 export type MenuItem =
-  | { label: string; onClick: () => void; danger?: boolean; hint?: string }
+  | {
+      label: string;
+      onClick: () => void;
+      danger?: boolean;
+      hint?: string;
+      /** 当前选中的一项（当前白板、当前模型…） */
+      active?: boolean;
+      /** 缩进到上面的分组标题之下 */
+      indent?: boolean;
+    }
   | { sep: true }
-  | { title: string };
+  /** group：分组标题（下面跟着缩进的项），比普通小标题醒目 */
+  | { title: string; group?: boolean; muted?: boolean };
 
 export interface MenuState {
   x: number;

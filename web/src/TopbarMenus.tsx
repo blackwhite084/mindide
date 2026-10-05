@@ -64,7 +64,11 @@ export const ago = (t: number) => {
   if (m < 1) return "刚刚";
   if (m < 60) return `${m} 分钟前`;
   if (m < 60 * 24) return `${Math.round(m / 60)} 小时前`;
-  return new Date(t).toLocaleDateString();
+  const days = Math.round(m / 60 / 24);
+  if (days < 7) return `${days} 天前`;
+  const d = new Date(t);
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === new Date().getFullYear() ? md : `${d.getFullYear()}年${md}`;
 };
 
 /** 在按钮下方打开菜单；form 替换菜单内容 */
@@ -114,7 +118,8 @@ export function SpaceSwitcher({ state }: { state: ClientState }) {
     menu.items([
       { title: "空间" },
       ...state.spaces.map((s) => ({
-        label: `${s.id === space?.id ? "● " : ""}${s.name}`,
+        label: s.name,
+        active: s.id === space?.id,
         hint: `${boardsIn(s.id)} 块白板`,
         onClick: () => s.id !== space?.id && client.send({ type: "spaces:switch", id: s.id }),
       })),
@@ -200,17 +205,20 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
   const open = (e: React.MouseEvent) => {
     const menu = menuAt(e);
     const others = state.spaces.filter((s) => s.id !== current?.space);
-    const item = (b: BoardMeta, label: string, hint: string) => ({
-      label: `${b.id === state.board ? "● " : ""}${label}`,
+    const item = (b: BoardMeta, label: string, hint: string, indent = false) => ({
+      label,
       hint,
+      active: b.id === state.board,
+      indent,
       onClick: () => b.id !== state.board && client.send({ type: "boards:switch", id: b.id }),
     });
+    const groups = byDirection(inSpace.filter((b) => !b.kind));
     menu.items([
       { title: space ? `「${space.name}」的白板` : "白板" },
-      ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space))] : []),
-      ...byDirection(inSpace.filter((b) => !b.kind)).flatMap(([title, list]) => [
-        ...(title !== null ? [{ title: title ? `◆ ${title}` : "未归入方向" }] : []),
-        ...list.map((b) => item(b, b.name, `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`)),
+      ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space)), { sep: true as const }] : []),
+      ...groups.flatMap(([title, list]) => [
+        ...(title !== null ? [{ title: title || "未归入方向", group: true, muted: !title }] : []),
+        ...list.map((b) => item(b, b.name, `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`, title !== null)),
       ]),
       { sep: true },
       {
@@ -383,7 +391,8 @@ export function ModelMenu({ state }: { state: ClientState }) {
         ...[...byProvider].flatMap(([provider, list]) => [
           { title: provider },
           ...list.map((m) => ({
-            label: `${m.key === state.model ? "● " : ""}${shortName(m.name)}`,
+            label: shortName(m.name),
+            active: m.key === state.model,
             hint: m.reasoning ? "推理" : "",
             onClick: () => client.send({ type: "model:set", key: m.key }),
           })),
@@ -393,7 +402,8 @@ export function ModelMenu({ state }: { state: ClientState }) {
               { sep: true } as const,
               { title: "思考强度（越高越慢）" },
               ...THINKING.map((t) => ({
-                label: `${t.level === state.thinking ? "● " : ""}${t.label}`,
+                label: t.label,
+                active: t.level === state.thinking,
                 onClick: () => client.send({ type: "thinking:set", level: t.level }),
               })),
             ]
