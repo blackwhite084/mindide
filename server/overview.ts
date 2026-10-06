@@ -139,7 +139,7 @@ export function createSpaceTools(space: SpaceReader) {
         : `最近的修改记录（共 ${all.length} 条，显示最近 ${shown.length} 条）`;
       const log = shown.length ? shown.map((c) => changeText(c, name, 120)).join("\n") : "（没有修改记录）";
       const tr = space.trail(id);
-      const trail = tr.summary || tr.steps.length ? `\n\n[思路脉络]\n${trailText(id, tr)}` : "";
+      const trail = tr.narrative ? `\n\n[思维链路]\n${trailText(tr)}` : "";
       return result(`白板 [${id}]「${meta.name}」${trail}\n\n[结构]\n${store.outline(200)}\n\n[${head}]\n${log}`);
     },
   });
@@ -225,7 +225,8 @@ function organizeInstructions(manual: boolean, touched: string[], history: strin
 
 ## 1. 看变化（只看新增的）
 ${deltaText(delta)}
-- 对有改动的白板和新白板，用 space_board_read 读它的结构和这段时间的修改记录，看清想了什么、往哪里推进、放弃了什么。
+- 先用 space_trails 读各白板的思维链路——每块有新对话的白板刚刚由 AI 续写过，讲清楚了用户在那里的思路怎么走的。整理方向树和写故事都以它为主要依据。
+- 需要看细节时，再用 space_board_read 读有改动的白板的结构和修改记录。
 - 下面的「方向的历史」是程序统计的：每个方向的起点、状态变化和最近几周的投入量，以及之前几次整理的变化。状态标签要和投入的走势对得上。
 - 白板索引就是方向白板现在的样子。
 
@@ -237,8 +238,8 @@ ${deltaText(delta)}
 
 ## 3. 写故事
 ${story === undefined
-    ? "- 这是第一次写故事：用 space_trails 看各块白板的思路脉络（每块白板已经压缩好了），从整个空间来看分出几条线，每条线从各白板的步骤里挑出关键时刻（整个历史里每条线 3~8 个，用 step 引用），再写建议。"
-    : "- 已经写下的故事是固定的历史，不要重写。用 space_trails 看各白板新增的脉络步骤（标了〔新〕的）：给有动静的线追加 0~2 个关键时刻（用 step 引用），需要时更新线的走向（有新的线就新建，线并了就把方向挪过去），再根据新的情况更新建议。没有新步骤时，故事不用动。\n- 故事现在的样子：\n" + story}
+    ? "- 这是第一次写故事：用 space_trails 读各块白板的思维链路，从整个空间来看分出几条线，每条线挑出关键时刻（整个历史里每条线 3~8 个，ask 写链路里标的编号），再写建议。"
+    : "- 已经写下的故事是固定的历史，不要重写。用 space_trails 读上次之后更新过的思维链路（标了〔上次写故事之后有更新〕的）：给有动静的线追加 0~2 个关键时刻，需要时更新线的走向（有新的线就新建，线并了就把方向挪过去），再根据新的情况更新建议。没有更新时，故事不用动。\n- 故事现在的样子：\n" + story}
 - 按上面「方向的故事」的规则写，用 story_update 一次写入；原话对不上会被拒绝，照提示改正后重试。
 
 ## 4. 收尾

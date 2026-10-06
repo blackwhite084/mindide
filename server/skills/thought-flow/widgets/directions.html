@@ -70,6 +70,7 @@
   .st-k { display: flex; justify-content: space-between; gap: 4px; font-size: 10px; }
   .st-time { color: #5c6470; }
   .st-t { font-size: 12px; line-height: 1.4; margin-top: 1px; word-break: break-word; }
+  .st-b { font-size: 10px; color: #5c6470; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st-detail { margin-top: 8px; padding: 10px 12px; border: 1px solid #2a3038; border-left: 3px solid var(--c); border-radius: 8px; background: #1f242b; }
   .st-detail.empty { border-left-color: #2a3038; color: #5c6470; font-size: 11.5px; }
   .st-eyebrow { font-size: 10.5px; color: #8b939e; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
@@ -525,7 +526,7 @@
         const heat = heatOf(th, k) / maxHeat;
         const ms = byCell.get(th.id + "|" + k) || [];
         grid += `<div class="st-cell st-day${rail}" style="--c:${c};--h:${(heat * 0.14).toFixed(3)}">` +
-          ms.map((m) => { const kk = KINDS[m.kind] || KINDS.提出; return `<div class="st-m${m.key ? " key" : ""}${selMoment === m.id ? " sel" : ""}" data-m="${esc(m.id)}"><div class="st-k"><span style="color:${kk.c}">${kk.g} ${esc(m.kind)}</span><span class="st-time">${hm(m.at)}</span></div><div class="st-t">${esc(m.title)}</div></div>`; }).join("") +
+          ms.map((m) => { const kk = KINDS[m.kind] || KINDS.提出; return `<div class="st-m${m.key ? " key" : ""}${selMoment === m.id ? " sel" : ""}" data-m="${esc(m.id)}"><div class="st-k"><span style="color:${kk.c}">${kk.g} ${esc(m.kind)}</span><span class="st-time">${hm(m.at)}</span></div><div class="st-t">${esc(m.title)}</div>${m.board && boardName.get(m.board) ? `<div class="st-b">${esc(boardName.get(m.board))}</div>` : ""}</div>`; }).join("") +
           `</div>`;
       }
     }

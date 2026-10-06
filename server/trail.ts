@@ -1,79 +1,69 @@
-// 思路脉络：每块白板自己的一份，像压缩对话记录一样，把用户在这块白板上的对话压成几步——只记用户的思维走向。
-// 整理方向时，先给上次之后有新对话的白板各补一段（只看新增的，旧的步骤不动），方向白板再拿各块白板的脉络串成方向和故事。
-// 存在白板目录下的 trail.json
+// 思维链路：每块白板自己的一份，由 AI 用几百字讲清楚用户在这块白板上的思路是怎么走的（研究的对象、追问、改口、卡在哪、得出了什么），
+// 关键处标上对应提问的编号，方便后面引用原话。整理方向时，先给上次之后有新对话的白板续写（只看新增的对话，旧的由上一版链路代表），
+// 方向白板再把所有白板的链路放在一起，整理方向树和故事。存在白板目录下的 trail.json
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nanoid } from "nanoid";
 import { getRuntime, listModels, resolveModel } from "./agents.ts";
 import { settings } from "./settings.ts";
-import { MOMENT_KINDS, trivialAsk, type Ask, type MomentKind } from "./story.ts";
+import { trivialAsk, type Ask } from "./story.ts";
 import type { Change } from "./types.ts";
 
-export interface TrailStep {
-  id: string;
-  at: number;
-  /** 对应的提问（对话记录里的消息 id） */
-  ask?: string;
-  kind: MomentKind;
-  title: string;
-  outcome: string;
-}
-
 export interface BoardTrail {
-  /** 整块白板到现在的脉络 */
+  /** 几百字的思维链路，关键处带（#提问编号）或（@亲手写的内容编号） */
+  narrative: string;
+  /** 链路的第一句，列表里用 */
   summary: string;
-  steps: TrailStep[];
-  /** 压缩到了哪条提问（时间）；之后的是新对话 */
+  /** 写到了哪条提问 / 哪次亲手修改（时间）；之后的是新的 */
   coveredUntil?: number;
   updatedAt?: number;
 }
+
+/** 链路的写法变了要重写时加一 */
+const TRAIL_VERSION = 2;
+const EMPTY: BoardTrail = { narrative: "", summary: "" };
 
 export function readTrail(dir: string): BoardTrail {
   const file = join(dir, "trail.json");
   if (existsSync(file)) {
     try {
-      return { summary: "", steps: [], ...JSON.parse(readFileSync(file, "utf8")) };
+      const saved = JSON.parse(readFileSync(file, "utf8"));
+      // 旧版（一条条步骤）的不要了，重写
+      if (saved.version === TRAIL_VERSION) return { ...EMPTY, ...saved };
     } catch {
-      // 坏了就从头压
+      // 坏了就重写
     }
   }
-  return { summary: "", steps: [] };
+  return { ...EMPTY };
 }
 
-export const writeTrail = (dir: string, trail: BoardTrail) => writeFileSync(join(dir, "trail.json"), JSON.stringify(trail));
+export const writeTrail = (dir: string, trail: BoardTrail) => writeFileSync(join(dir, "trail.json"), JSON.stringify({ ...trail, version: TRAIL_VERSION }));
 
 const stamp = (t: number) => {
   const d = new Date(t);
   return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-// 用到时再生成：和 story.ts 互相引用，模块初始化时 MOMENT_KINDS 可能还没有
-const system = () => `你在给一块思维白板写「思路脉络」：像压缩对话记录一样，把用户在这块白板上的对话压成几步，只记用户的思维走向——他想弄明白什么、追问了什么、在哪改了口、卡在哪、坚持什么、放弃了什么、得出了什么。AI 做了多少工作不重要，重要的是用户的想法怎么变。
+const SYSTEM = `你在给一块思维白板写「思维链路」：用 300~600 字，像讲给一个没看过这块白板的人听那样，按时间讲清楚用户在这块白板上的思路是怎么走的——一开始想弄明白什么、研究的对象是谁，接着追问了什么、在哪里改了口、反复强调了什么、卡在哪、得出了什么、还悬着什么。
 
-只输出一个 JSON 对象，不要任何别的文字：
-{"summary": "…", "steps": [{"ask": "提问编号", "kind": "…", "title": "…", "outcome": "…"}]}
-
-- summary：整块白板到现在的脉络，两三句，不超过 120 字。有「之前的脉络」时结合新对话重写，不要只写新的部分。
-- steps：这次新对话里值得记的几步。大约每 2~4 条有内容的提问记一步，少了会漏掉转折；新冒出来的想法、用户改口和反复强调的要求一定要记。
-  - 琐碎的不记（「继续」「展开」「写吧」、测试、只是让 AI 动手的话）；同一个意思反复说只记一步，kind 用 坚持 或 追问，outcome 里写说了几次。
-  - ask：对应的编号（必填）：提问照 # 后面的抄；来自用户亲手写的内容时照 @ 后面的抄。
-  - kind 只用这些：${MOMENT_KINDS.join(" ")}。
-    在这块白板上开头的问题用 起点（整块白板的第一问）、提出 或 尝试；追问 是接着上一个回答往深里问；转折 是用户改口、纠正、换方向；坚持 是同一个要求说了好几遍；卡住 是提出了还没有答案的难题；结论、发现 是这一问得出了关键的东西；放弃 是明确不要某条路了。
-  - title：不超过 12 字，写这一步思路上发生了什么（想要什么、改了什么、卡在哪、得出了什么），不要写成话题名。✗「Muse硬件agent」✓「Muse 会催生什么生意」；✗「物理层入行」✓「想进机器人和算力，从哪入行」。
-  - outcome：不超过 60 字，这一问得出了什么、对用户意味着什么。`;
+- 写用户的思维，不写 AI 做了多少工作；AI 的回答只在它改变或推进了用户的想法时提一句（得出了什么）。
+- 主语写清楚：每一段都点明在讨论的对象（例如「Pi Durable 和 Pi 为什么要分开做」），不要用「它」「这个」指代不明的东西。
+- 用户的原意要准：疑问就写疑问、没懂就写没懂，不要拔高成「质疑」「反驳」；用户没说的不要替他说。
+- 关键的地方在句末用括号标出对应的编号：用户的提问写（#编号），用户亲手写的内容写（@编号），编号照材料里的抄。琐碎的提问（继续、展开、写吧）不用提。
+- 有「之前的思维链路」时：在它的基础上续写或改写成一份新的完整链路（旧的部分可以压缩，但关键处和它们的编号要保留），不要只写新增的部分。
+- 只输出链路正文（可以分两三段），不要标题、列表和任何额外说明。`;
 
 export interface CompactInput {
   name: string;
   trail: BoardTrail;
   /** 这块白板的全部提问，旧的在前 */
   asks: Ask[];
-  /** 这块白板的修改记录：看每一轮新建了什么 */
+  /** 这块白板的修改记录：看每一轮新建了什么、用户亲手写了什么 */
   changes: Change[];
   /** 没在设置里选模型时用的模型（provider/id），一般是白板 AI 正在用的 */
   modelKey?: string;
 }
 
-/** 新的对话：上次压缩之后的提问 */
+/** 新的对话：上次写链路之后的提问 */
 export const freshAsks = (trail: BoardTrail, asks: Ask[]) => asks.filter((a) => trail.coveredUntil === undefined || a.at > trail.coveredUntil);
 
 /** 用户亲手写的内容（新建或改了标题、正文的节点），也是思路的一部分：例如贴进来要拆解的文章 */
@@ -101,7 +91,6 @@ export function writtenBy(changes: Change[], since?: number): Written[] {
 function prompt({ name, trail, asks, changes }: CompactInput) {
   const fresh = freshAsks(trail, asks);
   const written = writtenBy(changes, trail.coveredUntil);
-  const firstReal = asks.find((a) => !trivialAsk(a.text));
   const made = new Map<string, string[]>();
   for (const c of changes) {
     const turn = c.actor.turn;
@@ -111,65 +100,26 @@ function prompt({ name, trail, asks, changes }: CompactInput) {
     made.set(turn, list);
   }
   const lines = fresh.map((a) => {
-    const flag = a.id === firstReal?.id ? "（整块白板的第一问）" : trivialAsk(a.text) ? "（琐碎）" : "";
     const nodes = made.get(a.id);
     return (
-      `#${a.id} ${stamp(a.at)}${flag} 用户：${a.text.replace(/\s+/g, " ").slice(0, 600)}` +
+      `#${a.id} ${stamp(a.at)}${trivialAsk(a.text) ? "（琐碎）" : ""} 用户：${a.text.replace(/\s+/g, " ").slice(0, 600)}` +
       (a.reply ? `\n   AI 回答开头：${a.reply}` : "") +
-      (nodes?.length ? `\n   这一轮在白板上新建了：${nodes.join("")}` : "")
+      (nodes?.length ? `\n   这一轮 AI 在白板上新建了：${nodes.join("")}` : "")
     );
   });
-  const before = trail.steps.slice(-4).map((s) => `- ${stamp(s.at)} ${s.kind}「${s.title}」：${s.outcome}`);
   return (
-    `白板「${name}」\n\n之前的脉络：${trail.summary || "（还没有，这是第一次）"}` +
-    (before.length ? `\n之前记下的最后几步：\n${before.join("\n")}` : "") +
+    `白板「${name}」\n\n之前的思维链路：\n${trail.narrative || "（还没有，这是第一次）"}` +
     `\n\n新的对话（旧的在前）：\n${lines.join("\n\n") || "（没有新的提问）"}` +
     (written.length ? `\n\n这段时间用户亲手写的内容：\n${written.map((w) => `@${w.id} ${stamp(w.at)} 「${w.title || "未命名"}」${w.text ? `：${w.text}` : ""}`).join("\n")}` : "")
   );
 }
 
-/** 从模型的回答里取出 JSON 对象 */
-function parseJson(text: string): any {
-  const body = text.replace(/```(?:json)?/g, "");
-  const start = body.indexOf("{");
-  const end = body.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("回答里没有 JSON");
-  return JSON.parse(body.slice(start, end + 1));
-}
-
-/** 按规则核对模型给的步骤，不合格的丢掉 */
-function cleanSteps(raw: unknown, fresh: Ask[], all: Ask[], trail: BoardTrail, written: Written[]): TrailStep[] {
-  if (!Array.isArray(raw)) return [];
-  const byId = new Map(fresh.map((a) => [a.id, a]));
-  const byW = new Map(written.map((w) => [w.id, w]));
-  const firstReal = all.find((a) => !trivialAsk(a.text));
-  const seen = new Set<string>();
-  const out: TrailStep[] = [];
-  for (const s of raw) {
-    const ref = String(s?.ask ?? "").replace(/^[#@]/, "");
-    const w = byW.get(ref);
-    if (w) {
-      // 来自用户亲手写的内容：没有提问
-      const title = String(s.title ?? "").trim().slice(0, 24);
-      if (!title || seen.has(w.id)) continue;
-      seen.add(w.id);
-      const kind = MOMENT_KINDS.includes(s.kind) ? (s.kind as MomentKind) : "提出";
-      out.push({ id: "s" + nanoid(5), at: w.at, kind: kind === "追问" ? "提出" : kind, title, outcome: String(s.outcome ?? "").trim().slice(0, 140) });
-      continue;
-    }
-    const ask = byId.get(ref);
-    if (!ask || seen.has(ask.id) || trivialAsk(ask.text)) continue;
-    let kind = MOMENT_KINDS.includes(s.kind) ? (s.kind as MomentKind) : "提出";
-    const first = ask.id === firstReal?.id;
-    // 白板上的第一问不是追问；起点只能是第一问
-    if (first && (kind === "追问" || kind === "坚持")) kind = "起点";
-    if (!first && kind === "起点") kind = trail.steps.length || out.length ? "提出" : "起点";
-    const title = String(s.title ?? "").trim().slice(0, 24);
-    if (!title) continue;
-    seen.add(ask.id);
-    out.push({ id: "s" + nanoid(5), at: ask.at, ask: ask.id, kind, title, outcome: String(s.outcome ?? "").trim().slice(0, 140) });
-  }
-  return out.sort((a, b) => a.at - b.at);
+/** 去掉编号对不上的标注，免得后面引用到不存在的提问 */
+function cleanMarks(text: string, ids: Set<string>) {
+  return text.replace(/[（(]\s*([#@][\w-]+(?:\s*[、,，\s]\s*[#@][\w-]+)*)\s*[）)]/g, (_, list: string) => {
+    const kept = list.split(/\s*[、,，\s]\s*/).filter((x) => ids.has(x.slice(1)));
+    return kept.length ? `（${kept.join("、")}）` : "";
+  });
 }
 
 /** 和白板上的 AI 用同一个模型：设置里选的，没选时是 agent 会话的默认模型 */
@@ -177,7 +127,9 @@ async function model(fallback?: string) {
   return (await resolveModel(settings.model)) ?? (await resolveModel(fallback)) ?? (await resolveModel((await listModels())[0]?.key));
 }
 
-/** 给一块白板补上新对话的脉络；没有新对话时原样返回 */
+const NARRATIVE_MAX = 1500;
+
+/** 给一块白板续写思维链路；没有新内容时原样返回 */
 export async function compactTrail(input: CompactInput): Promise<BoardTrail> {
   const fresh = freshAsks(input.trail, input.asks);
   const written = writtenBy(input.changes, input.trail.coveredUntil);
@@ -190,26 +142,21 @@ export async function compactTrail(input: CompactInput): Promise<BoardTrail> {
   const runtime = await getRuntime();
   const res = await runtime.completeSimple(
     m,
-    { systemPrompt: system(), messages: [{ role: "user", content: prompt(input), timestamp: Date.now() }] },
+    { systemPrompt: SYSTEM, messages: [{ role: "user", content: prompt(input), timestamp: Date.now() }] },
     m.reasoning ? { reasoning: "low" } : {},
   );
   if (res.stopReason === "error") throw new Error(res.errorMessage || "模型出错");
-  const text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
-  const json = parseJson(text);
-  const steps = cleanSteps(json.steps, fresh, input.asks, input.trail, written);
-  return {
-    summary: String(json.summary ?? input.trail.summary ?? "").trim().slice(0, 300),
-    steps: [...input.trail.steps, ...steps],
-    coveredUntil: last,
-    updatedAt: Date.now(),
-  };
+  const raw = res.content.map((c) => (c.type === "text" ? c.text : "")).join("").trim();
+  if (!raw) throw new Error("模型没有写出链路");
+  const ids = new Set([...input.asks.map((a) => a.id), ...writtenBy(input.changes).map((w) => w.id)]);
+  const narrative = cleanMarks(raw.replace(/^#+\s.*\n/, ""), ids).trim().slice(0, NARRATIVE_MAX);
+  const summary = (narrative.split(/(?<=[。！？])/)[0] ?? "").replace(/[（(][#@][^）)]*[）)]/g, "").trim().slice(0, 100);
+  return { narrative, summary, coveredUntil: last, updatedAt: Date.now() };
 }
 
-/** 给 AI 看的一块白板的脉络。fresh：只把这个时间之后的步骤标为新 */
-export function trailText(boardId: string, trail: BoardTrail, fresh?: number, full = true) {
-  if (!trail.summary && !trail.steps.length) return "（还没有脉络）";
-  const steps = full ? trail.steps : trail.steps.filter((s) => fresh === undefined || s.at > fresh);
-  const lines = steps.map((s) => `  - [${boardId}/${s.id}] ${stamp(s.at)} ${s.kind}「${s.title}」：${s.outcome}${fresh === undefined || s.at > fresh ? " 〔新〕" : ""}`);
-  const hidden = trail.steps.length - steps.length;
-  return `脉络：${trail.summary}\n${lines.join("\n")}${hidden ? `\n  （之前还有 ${hidden} 步，没有变化，需要时用 boards 参数单独看）` : ""}`;
+/** 给 AI 看的一块白板的思维链路。since：这个时间之后更新过的标出来 */
+export function trailText(trail: BoardTrail, since?: number) {
+  if (!trail.narrative) return "（还没有思维链路）";
+  const fresh = since === undefined || (trail.updatedAt ?? 0) > since;
+  return `${trail.narrative}${fresh ? "\n〔上次写故事之后有更新〕" : ""}`;
 }

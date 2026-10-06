@@ -374,7 +374,7 @@ export class BoardManager {
       timeline: () => this.timeline(space),
       asks: (id) => (inSpace(id) ? this.asks(id) : []),
       story: () => this.storyStore(space)!,
-      trail: (id) => (inSpace(id) ? this.trail(id) : { summary: "", steps: [] }),
+      trail: (id) => (inSpace(id) ? this.trail(id) : { narrative: "", summary: "" }),
       directions: () => {
         const board = this.overviewBoard(space);
         return board ? directionsOf(board).map(({ id, title }) => ({ id, title })) : [];
