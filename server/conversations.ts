@@ -125,7 +125,7 @@ export function asksOf(chats: ChatEntry[][]): Ask[] {
       seen.add(e.id);
       const reply = chat.slice(i + 1).find((x) => x.role === "ai")?.text;
       const brief = reply ? firstLine(reply.replace(/^[^\n]*?(I'll|I've|Let me)[^\n]*\n+/, ""), 80) : "";
-      out.push({ at: e.at, text: e.text.trim(), ...(brief ? { reply: brief } : {}) });
+      out.push({ id: e.id, at: e.at, text: e.text.trim(), ...(brief ? { reply: brief } : {}) });
     });
   }
   return out.sort((a, b) => a.at - b.at);

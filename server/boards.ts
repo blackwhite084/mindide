@@ -7,6 +7,7 @@ import { lastSeqOf, readChanges } from "./changes.ts";
 import { storyContext, type SpaceBoard, type SpaceReader } from "./overview.ts";
 import { StoryStore } from "./story.ts";
 import { asksOf } from "./conversations.ts";
+import { compactTrail, freshAsks, readTrail, writeTrail, type BoardTrail } from "./trail.ts";
 import { BOARD_LINK, buildTimeline, directionsOf, OrganizeLog, REVIEW_TAG, STATUS_TAGS, type SpaceTimeline } from "./timeline.ts";
 import type { Board, BoardMeta, SpaceMeta } from "./types.ts";
 import { Workspace } from "./workspace.ts";
@@ -373,6 +374,7 @@ export class BoardManager {
       timeline: () => this.timeline(space),
       asks: (id) => (inSpace(id) ? this.asks(id) : []),
       story: () => this.storyStore(space)!,
+      trail: (id) => (inSpace(id) ? this.trail(id) : { summary: "", steps: [] }),
       directions: () => {
         const board = this.overviewBoard(space);
         return board ? directionsOf(board).map(({ id, title }) => ({ id, title })) : [];
@@ -428,6 +430,31 @@ export class BoardManager {
     } catch {
       return [];
     }
+  }
+
+  /** 一块白板的思路脉络 */
+  trail(id: string): BoardTrail {
+    return readTrail(this.dir(id));
+  }
+
+  /** 给空间里有新对话的白板各补一段思路脉络（一块一块来，出错的跳过，下次再补）；返回补了几块 */
+  async compactTrails(space: string) {
+    const reader = this.reader(space);
+    // 和白板上的 AI 用同一个模型
+    const modelKey = (await this.get(this.spaceRecord(space)!.overview)).main.modelKey ?? undefined;
+    let n = 0;
+    for (const b of [...this.spaceBoards(space)].sort((a, c) => a.createdAt - c.createdAt)) {
+      const trail = this.trail(b.id);
+      const asks = this.asks(b.id);
+      if (!freshAsks(trail, asks).length) continue;
+      try {
+        writeTrail(this.dir(b.id), await compactTrail({ name: b.name, trail, asks, changes: reader.changes(b.id), modelKey }));
+        n++;
+      } catch (err) {
+        console.error(`[trail] ${b.name}`, err);
+      }
+    }
+    return n;
   }
 
   /** 方向白板现在的内容：已加载的用内存里的，没加载的从文件读 */

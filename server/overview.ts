@@ -7,6 +7,7 @@ import { firstLine, type BoardStore } from "./store.ts";
 import type { BoardManager } from "./boards.ts";
 import { historyText, isDirection, ORGANIZE_TASK, type SpaceTimeline } from "./timeline.ts";
 import { createStoryTools, STORY_RULES, storyText, type Ask, type StoryStore } from "./story.ts";
+import { trailText, type BoardTrail } from "./trail.ts";
 import type { Change, Task } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -39,6 +40,8 @@ export interface SpaceReader {
   story(): StoryStore;
   /** 方向白板上现在的方向 */
   directions(): { id: string; title: string }[];
+  /** 一块白板的思路脉络 */
+  trail(id: string): BoardTrail;
 }
 
 const DAY = 86_400_000;
@@ -135,7 +138,9 @@ export function createSpaceTools(space: SpaceReader) {
         ? `上次整理后的修改记录（共 ${fresh.length} 条，显示最近 ${shown.length} 条）`
         : `最近的修改记录（共 ${all.length} 条，显示最近 ${shown.length} 条）`;
       const log = shown.length ? shown.map((c) => changeText(c, name, 120)).join("\n") : "（没有修改记录）";
-      return result(`白板 [${id}]「${meta.name}」\n\n[结构]\n${store.outline(200)}\n\n[${head}]\n${log}`);
+      const tr = space.trail(id);
+      const trail = tr.summary || tr.steps.length ? `\n\n[思路脉络]\n${trailText(id, tr)}` : "";
+      return result(`白板 [${id}]「${meta.name}」${trail}\n\n[结构]\n${store.outline(200)}\n\n[${head}]\n${log}`);
     },
   });
 
@@ -161,6 +166,7 @@ export const storyContext = (space: SpaceReader) => ({
   boards: () => [...space.boards()].sort((a, b) => a.createdAt - b.createdAt).map(({ id, name }) => ({ id, name })),
   asks: (id: string) => space.asks(id),
   directions: () => space.directions(),
+  trail: (id: string) => space.trail(id),
 });
 
 const DIRECTION_RULES = `方向白板的写法：
@@ -231,8 +237,8 @@ ${deltaText(delta)}
 
 ## 3. 写故事
 ${story === undefined
-    ? "- 这是第一次写故事：先用 space_asks（不带 since）读空间里全部的提问，从头补出这段时间的故事——分出几条线，每条线挑出关键时刻（整个历史里每条线 3~8 个），再写建议。内容多时按白板分批读。"
-    : "- 已经写下的故事是固定的历史，不要重写。用 space_asks（不带 since）读上次之后的新提问，结合上面读到的白板变化：给有动静的线追加 0~2 个关键时刻，需要时更新线的走向（有新的线就新建，线并了就把方向挪过去），再根据新的情况更新建议。没有新提问也没有实质变化时，故事不用动。\n- 故事现在的样子：\n" + story}
+    ? "- 这是第一次写故事：用 space_trails 看各块白板的思路脉络（每块白板已经压缩好了），从整个空间来看分出几条线，每条线从各白板的步骤里挑出关键时刻（整个历史里每条线 3~8 个，用 step 引用），再写建议。"
+    : "- 已经写下的故事是固定的历史，不要重写。用 space_trails 看各白板新增的脉络步骤（标了〔新〕的）：给有动静的线追加 0~2 个关键时刻（用 step 引用），需要时更新线的走向（有新的线就新建，线并了就把方向挪过去），再根据新的情况更新建议。没有新步骤时，故事不用动。\n- 故事现在的样子：\n" + story}
 - 按上面「方向的故事」的规则写，用 story_update 一次写入；原话对不上会被拒绝，照提示改正后重试。
 
 ## 4. 收尾
@@ -351,6 +357,8 @@ export class OverviewScheduler {
       this.ensureTimeline(id, ws, true);
       // 整理前的样子记成一个版本，事后可以对比这次改了什么
       const before = ws.versions.commit("整理方向前", ws.main.messages);
+      // 先给有新对话的白板各补一段思路脉络，方向白板再拿这些来串
+      await this.boards.compactTrails(id);
       const t = this.boards.timeline(id);
       const story = this.boards.storyStore(id);
       const started = Date.now();

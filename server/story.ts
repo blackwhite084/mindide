@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { nanoid } from "nanoid";
 import { Type } from "typebox";
 import { defineTool } from "./activity.ts";
+import { trailText, type BoardTrail } from "./trail.ts";
 
 export const MOMENT_KINDS = ["起点", "提出", "追问", "转折", "发现", "结论", "卡住", "尝试", "坚持", "放弃"] as const;
 export type MomentKind = (typeof MOMENT_KINDS)[number];
@@ -52,11 +53,16 @@ export interface Story {
 
 /** 用户的一条提问 */
 export interface Ask {
+  /** 对话记录里这条消息的 id */
+  id: string;
   at: number;
   text: string;
   /** AI 回答的开头，帮助判断这一问得出了什么 */
   reply?: string;
 }
+
+/** 故事的写法变了要重写时加一 */
+const STORY_VERSION = 2;
 
 export class StoryStore {
   private file: string;
@@ -67,7 +73,9 @@ export class StoryStore {
     this.story = { threads: [], moments: [], suggestions: [] };
     if (existsSync(this.file)) {
       try {
-        this.story = { ...this.story, ...JSON.parse(readFileSync(this.file, "utf8")) };
+        const saved = JSON.parse(readFileSync(this.file, "utf8"));
+        // 没有脉络之前直接从提问写的故事不够准：当作还没写过，下次整理用各白板的脉络重写
+        if (saved.version === STORY_VERSION) this.story = { ...this.story, ...saved };
       } catch {
         // 坏了就从空的开始，下次整理会重新补
       }
@@ -75,7 +83,7 @@ export class StoryStore {
   }
 
   save() {
-    writeFileSync(this.file, JSON.stringify(this.story));
+    writeFileSync(this.file, JSON.stringify({ ...this.story, version: STORY_VERSION }));
   }
 
   cover(at: number) {
@@ -119,6 +127,15 @@ export function askNear(at: number, asks: Ask[]): Ask | undefined {
   return best;
 }
 
+/** 没有内容的提问：「继续」「展开」「嗯」「写吧」、只是让 AI 动手的短句 */
+export function trivialAsk(text: string) {
+  const t = text.replace(/[\s，。、！？!?,.~～…]/g, "");
+  return t.length <= 6 || /^(嗯|额|好|好的|行|可以|继续|展开|怎么说|写吧|建呗|1|你好|测试)/.test(t) && t.length <= 10;
+}
+
+/** 一块白板上第一条有内容的提问 */
+const firstAsk = (asks: Ask[]) => asks.find((a) => !trivialAsk(a.text));
+
 export const clipQuote = (text: string) => {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > QUOTE_MAX ? t.slice(0, QUOTE_MAX - 1) + "…" : t;
@@ -128,6 +145,12 @@ const DAY = 86_400_000;
 const stamp = (t: number) => {
   const d = new Date(t);
   return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+};
+
+const localStamp = (t: number) => {
+  const d = new Date(t);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
 
 /** 「2026-10-02 14:15」「10-2 14:15」「2026-10-02」→ 时间戳 */
@@ -148,6 +171,8 @@ export interface StoryContext {
   asks(id: string): Ask[];
   /** 方向白板上现在的方向（根节点） */
   directions(): { id: string; title: string }[];
+  /** 一块白板的思路脉络 */
+  trail(id: string): BoardTrail;
 }
 
 const result = (s: string) => ({ content: [{ type: "text" as const, text: s }], details: {} });
@@ -176,7 +201,7 @@ export function createStoryTools(ctx: StoryContext) {
     name: "space_asks",
     label: "读用户的提问",
     description:
-      "读空间里各块白板上用户问过 AI 的话（原话，带时间），以及 AI 回答的开头。用户的思路主要体现在这些提问里：他在追问什么、改口了什么、反复要求什么。写故事的关键时刻时从这里摘原话。",
+      "读空间里各块白板上用户问过 AI 的话（原话，带编号和时间），以及 AI 回答的开头。用户的思路主要体现在这些提问里：他在追问什么、改口了什么、反复要求什么。写关键时刻时用 ask 引用提问编号（#后面的部分），时间、白板和原话会自动带上。标了「本板第一问」的是在那块白板上开的头，标了「琐碎」的不必记。",
     parameters: Type.Object({
       since: Type.Optional(Type.String({ description: "从什么时候起（YYYY-MM-DD 或 YYYY-MM-DD HH:mm）；省略时从上次写故事读到的地方接着读，从没写过则读全部" })),
       boards: Type.Optional(Type.Array(Type.String(), { description: "只读这些白板（id）；省略为全部" })),
@@ -191,7 +216,11 @@ export function createStoryTools(ctx: StoryContext) {
       for (const b of list) {
         const items = ctx.asks(b.id).filter((a) => from === undefined || a.at > from);
         if (!items.length) continue;
-        const lines = items.map((a) => `  ${stamp(a.at)}  ${a.text.replace(/\s+/g, " ").slice(0, 400)}${a.reply ? `\n      → AI：${a.reply}` : ""}`);
+        const first = firstAsk(ctx.asks(b.id));
+        const lines = items.map((a) => {
+          const flag = trivialAsk(a.text) ? "（琐碎，不必记）" : a === first || a.id === first?.id ? "（本板第一问）" : "";
+          return `  #${a.id} ${stamp(a.at)}${flag}  ${a.text.replace(/\s+/g, " ").slice(0, 400)}${a.reply ? `\n      → AI：${a.reply}` : ""}`;
+        });
         const block = `[${b.id}]「${b.name}」\n${lines.join("\n")}`;
         if (size + block.length > MAX_ASKS_CHARS) { cut = true; break; }
         out.push(block);
@@ -241,11 +270,13 @@ export function createStoryTools(ctx: StoryContext) {
         Type.Array(
           Type.Object({
             thread: Type.String({ description: "所在的线 id" }),
-            at: Type.String({ description: "发生的时间 YYYY-MM-DD HH:mm（提问的时间）" }),
-            kind: Type.Union(MOMENT_KINDS.map((k) => Type.Literal(k))),
-            title: Type.String({ description: "≤ 12 字，说清这一刻，如「旁观 → 我自己」" }),
-            quote: Type.Optional(Type.String({ description: "用户提问的原话，可以用……省略中间；没有合适原话时省略" })),
-            outcome: Type.String({ description: "一两句：这一刻得出了什么、意味着什么，≤ 70 字" }),
+            step: Type.Optional(Type.String({ description: "对应的脉络步骤「白板id/步骤id」（space_trails 里的）：时间、白板、原话，以及类型、标题、得出了什么都从步骤带过来，下面这些不写就用步骤的" })),
+            ask: Type.Optional(Type.String({ description: "没有对应步骤时，对应的提问编号（space_asks 里 # 后面的部分）" })),
+            at: Type.Optional(Type.String({ description: "没有对应提问时（例如来自白板结论）才写：发生的时间 YYYY-MM-DD HH:mm" })),
+            kind: Type.Optional(Type.Union(MOMENT_KINDS.map((k) => Type.Literal(k)))),
+            title: Type.Optional(Type.String({ description: "≤ 12 字，说清这一刻，如「旁观 → 我自己」；引用步骤时可以省略" })),
+            quote: Type.Optional(Type.String({ description: "只想摘提问里的一句时写（可以用……省略中间）；省略时用整条提问" })),
+            outcome: Type.Optional(Type.String({ description: "一两句：这一刻得出了什么、意味着什么，≤ 70 字；引用步骤时可以省略" })),
             board: Type.Optional(Type.String({ description: "发生在哪块白板（id）" })),
             node: Type.Optional(Type.String({ description: "对应的节点 id（那块白板上的）" })),
             key: Type.Optional(Type.Boolean({ description: "这条线最关键的几刻之一（转折、卡住、定下来的事）" })),
@@ -277,29 +308,59 @@ export function createStoryTools(ctx: StoryContext) {
       }
       const now = Date.now();
       const added: StoryMoment[] = [];
-      (moments ?? []).forEach((m, i) => {
-        const where = `第 ${i + 1} 个时刻「${m.title}」`;
+      // 每条线最早的时刻（含这次新加的），用来检查「起点」
+      const earliest = new Map<string, number>();
+      for (const m of s.moments) if (!(removeMoments ?? []).includes(m.id)) earliest.set(m.thread, Math.min(earliest.get(m.thread) ?? Infinity, m.at));
+      const askIndex = new Map<string, { ask: Ask; board: string; first: boolean }>();
+      for (const b of ctx.boards()) {
+        const list = ctx.asks(b.id);
+        const first = firstAsk(list);
+        for (const a of list) askIndex.set(a.id, { ask: a, board: b.id, first: a.id === first?.id });
+      }
+      const stepErrors: string[] = [];
+      const resolved = (moments ?? []).map((raw, i) => {
+        let m: Omit<typeof raw, "kind"> & { kind?: MomentKind } = raw;
+        if (raw.step) {
+          const [bid, sid] = raw.step.split("/");
+          const st = bid && sid ? ctx.trail(bid).steps.find((x) => x.id === sid) : undefined;
+          if (!st) stepErrors.push(`第 ${i + 1} 个时刻：没有步骤 ${raw.step}，编号照 space_trails 里方括号中的抄`);
+          else m = { ...raw, board: bid, ask: raw.ask ?? st.ask, kind: raw.kind ?? st.kind, title: raw.title ?? st.title, outcome: raw.outcome ?? st.outcome, ...(st.ask ? {} : { at: raw.at ?? localStamp(st.at) }) };
+        }
+        const hit = m.ask ? askIndex.get(m.ask.replace(/^#/, "")) : undefined;
+        return { m, hit, at: hit ? hit.ask.at : m.at ? parseAt(m.at, now) : undefined };
+      });
+      errors.push(...stepErrors);
+      for (const r of resolved) if (r.at !== undefined && threadIds.has(r.m.thread)) earliest.set(r.m.thread, Math.min(earliest.get(r.m.thread) ?? Infinity, r.at));
+      resolved.forEach(({ m: raw, hit, at }, i) => {
+        const m = { ...raw, board: raw.board ?? hit?.board };
+        const where = `第 ${i + 1} 个时刻「${m.title ?? ""}」`;
+        if (!m.kind || !m.title || !m.outcome) return errors.push(`${where}：没有引用步骤时，kind、title、outcome 都要写`);
         if (!threadIds.has(m.thread)) return errors.push(`${where}：没有线 ${m.thread}`);
-        const at = parseAt(m.at, now);
-        if (at === undefined) return errors.push(`${where}：时间要写成 YYYY-MM-DD HH:mm：${m.at}`);
+        if (m.ask && !hit) return errors.push(`${where}：没有提问 #${m.ask}，编号照 space_asks 里 # 后面的抄`);
+        if (at === undefined) return errors.push(`${where}：要么写 ask（提问编号），要么写 at（YYYY-MM-DD HH:mm）`);
         if (m.board && !boardIds.has(m.board)) return errors.push(`${where}：白板 ${m.board} 不在这个空间里`);
+        // 类型能从提问本身看出来的，先核对
+        if (hit && trivialAsk(hit.ask.text)) return errors.push(`${where}：#${m.ask}「${hit.ask.text.slice(0, 20)}」是琐碎的提问，不算关键时刻；要记的是它前后那条有内容的提问，或者用 at 记白板里的结论`);
+        if (hit?.first && (m.kind === "追问" || m.kind === "坚持")) return errors.push(`${where}：#${m.ask} 是那块白板上的第一问，不是「${m.kind}」——在新白板上开头的用 起点 / 提出 / 尝试`);
+        if (m.kind === "起点" && at > (earliest.get(m.thread) ?? at)) return errors.push(`${where}：这条线上已经有更早的时刻，「起点」只能是一条线最早的那一刻`);
         let quote = m.quote?.trim() || undefined;
-        const pool = m.board ? ctx.asks(m.board) : ctx.boards().flatMap((b) => ctx.asks(b.id));
-        if (quote) {
+        const pool = hit ? [hit.ask] : m.board ? ctx.asks(m.board) : ctx.boards().flatMap((b) => ctx.asks(b.id));
+        if (hit && !quote) quote = clipQuote(hit.ask.text);
+        else if (quote) {
           if (!quoteFrom(quote, pool)) return errors.push(`${where}：原话「${quote.slice(0, 40)}」在${m.board ? "这块白板" : ""}用户的提问里找不到，请照 space_asks 摘录（可以用……省略），或者去掉 quote（会自动用同一时间的提问补上）`);
         } else {
-          // 没写原话：同一时间的那条提问就是原话
+          // 没写原话：同一时间的那条提问就是原话（琐碎的不算）
           const ask = askNear(at, pool);
-          if (ask) quote = clipQuote(ask.text);
+          if (ask && !trivialAsk(ask.text)) quote = clipQuote(ask.text);
         }
         added.push({
           id: "m" + nanoid(6),
           thread: m.thread,
           at,
-          kind: m.kind,
-          title: m.title.trim().slice(0, 24),
+          kind: m.kind!,
+          title: m.title!.trim().slice(0, 24),
           ...(quote ? { quote } : {}),
-          outcome: m.outcome.trim().slice(0, 160),
+          outcome: m.outcome!.trim().slice(0, 160),
           ...(m.board ? { board: m.board } : {}),
           ...(m.node ? { node: m.node } : {}),
           ...(m.key ? { key: true } : {}),
@@ -340,14 +401,37 @@ export function createStoryTools(ctx: StoryContext) {
     },
   });
 
-  return [asks, read, update];
+  const trails = defineTool({
+    name: "space_trails",
+    label: "看各白板的思路脉络",
+    description:
+      "看空间里每块白板的思路脉络：这块白板上用户的思维是怎么走的（一段概括），以及一步步的关键处（类型、标题、得出了什么），每步有编号「白板id/步骤id」。上次写故事之后新增的步骤标了〔新〕。写故事时用 step 引用这些编号；这是写故事的主要材料，比直接读提问准。",
+    parameters: Type.Object({
+      boards: Type.Optional(Type.Array(Type.String(), { description: "只看这些白板（id），会列出全部步骤；省略时每块白板只列新的步骤，旧的只给概括" })),
+    }),
+    activity: () => ({ label: "看各白板的思路脉络" }),
+    execute: async (_id, { boards }) => {
+      const since = ctx.story.story.coveredUntil;
+      const list = ctx.boards().filter((b) => !boards?.length || boards.includes(b.id));
+      const out = list.map((b) => {
+        const tr = ctx.trail(b.id);
+        if (!tr.summary && !tr.steps.length) return "";
+        return `[${b.id}]「${b.name}」\n${trailText(b.id, tr, since, !!boards?.length || since === undefined)}`;
+      }).filter(Boolean);
+      return result(out.length ? out.join("\n\n") : "还没有白板写出脉络");
+    },
+  });
+
+  return [asks, read, update, trails];
 }
 
 /** 写故事的规则（方向白板的 system prompt 里） */
 export const STORY_RULES = `方向的故事（story_update）——方向树写「现在」，故事写「怎么走到这里」：
-- 线：横跨几个方向的同一件心事（例如「AI 时代，我的钱在哪」串起几个找机会的方向；「思考 IDE：做给谁、怎么不乱」串起产品相关的方向）。一般 2~5 条，零散的放进一条「其他」。arc 写这条线怎么走到现在，不写以后会怎样。
-- 关键时刻：真正改变了思路的那几下——提出了什么、追问什么、在哪里转了向、卡在哪、试了什么、得出了什么、坚持了什么、放弃了什么。用户的思路主要在他的提问里（space_asks），白板里的结论用来写 outcome。
-  - at 写成那条提问的时间（space_asks 里的）并写上 board：没写 quote 时会自动用那条提问的原话；想只摘其中一句就写 quote（可以用……省略中间）。来自白板结论、没有对应提问的时刻，at 写结论出现的时间。
+- 线：同一件心事、同一个问题，不是同一天、同一类东西。例如「AI 时代，我的钱在哪」串起几个找赚钱机会的方向；「思考 IDE：做给谁、怎么不乱」串起产品相关的方向。判断一个方向归哪条线，看它在为哪个问题服务（方向树上的关系线是好线索：「潜在底座」连到思考 IDE 的调研就属于产品线），而不是看它和谁同一天出现。一般 2~5 条，实在归不进去的放进一条「其他」。arc 写这条线怎么走到现在，不写以后会怎样。
+- 关键时刻：真正改变了思路的那几下——提出了什么、追问什么、在哪里转了向、卡在哪、试了什么、得出了什么、坚持了什么、放弃了什么。材料是各块白板的思路脉络（space_trails）：每块白板已经先压缩出了用户在那里的思维走向，你要做的是从整个空间来看，挑出对每条线重要的步骤，用 step 引用（时间、原话、类型、标题都会带过来；放在整条线里看标题或类型不合适时可以改写）。脉络不够清楚时再用 space_asks 看原话。
+  - 来自提问的时刻用 ask 写提问编号，时间、白板、原话自动带上；来自白板结论、没有对应提问的才写 at。
+  - title 写这一刻思路上发生了什么——想要什么、改了什么、卡在哪、得出了什么，而不是那块白板研究的话题。✗「Muse硬件agent」✓「Muse 会催生什么生意」；✗「物理层入行」✓「想进机器人和算力，从哪入行」；✗「零利率新文」✓「异常的其实是零利率」；✗「税务师考点图」✓「开始备考税务师」。
+  - kind 要和提问对得上：在一块白板上开头的问题是 起点（整条线的第一刻）/ 提出 / 尝试，不是追问；追问是接着上一个回答往深里问；转折是用户改口、纠正、换方向；坚持是同一个要求说了好几遍；卡住是提出了还没有答案的难题；结论、发现多半来自白板里得出的东西。
   - 同一个意思反复问只记一次（记成「追问」或「坚持」，outcome 里说问了几次）；测试、寒暄、「继续」「展开」这类不记。
   - 每条线每次整理 0~2 个；key 只给这条线最关键的那几刻。
   - 已经写下的时刻是历史，不要改；写错了才用 removeMoments 删掉重写。
