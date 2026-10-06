@@ -1,5 +1,7 @@
 <style>
-  .tl { position: relative; user-select: none; }
+  /* 拖动播放头时不要选中文字 */
+  html, body, .tl { -webkit-user-select: none; user-select: none; }
+  .tl { position: relative; }
   .bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; font-size: 11px; color: #8b939e; }
   .seg { display: inline-flex; border: 1px solid #3a414c; border-radius: 5px; overflow: hidden; }
   .seg button { background: none; border: 0; color: #8b939e; font: inherit; padding: 1px 7px; cursor: pointer; }
@@ -513,6 +515,7 @@
     if (el.closest("[data-focus],[data-due],[data-chapter],[data-group],.head")) return;
     const svg = document.getElementById("svg");
     if (!svg || e.clientX - svg.getBoundingClientRect().left < LABEL_W) return;
+    e.preventDefault();
     if (playing) pause();
     scrubbing = true;
     hoverHtml = "";
@@ -520,12 +523,16 @@
     scrubTo(e);
   });
   root.addEventListener("pointermove", (e) => {
-    if (scrubbing) return scrubTo(e);
+    if (scrubbing) {
+      window.getSelection()?.removeAllRanges();
+      return scrubTo(e);
+    }
     hoverAt(e.target);
   });
   root.addEventListener("pointerup", () => (scrubbing = false));
   root.addEventListener("pointercancel", () => (scrubbing = false));
   root.addEventListener("mouseleave", () => setHover(""));
+  document.addEventListener("selectstart", (e) => scrubbing && e.preventDefault());
 
   function hoverAt(el) {
     if (!L || !el || !el.dataset) return setHover("");
