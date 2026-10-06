@@ -39,6 +39,53 @@
   .ev .k { font-size: 10.5px; margin-right: 2px; }
   .note { color: #8b939e; }
   .hint { color: #8b939e; font-size: 12px; padding: 6px 2px; line-height: 1.6; }
+  .tabs { display: inline-flex; gap: 2px; margin-bottom: 8px; background: #12151a; border: 1px solid #2a3038; border-radius: 7px; padding: 2px; }
+  .tabs button { background: none; border: 0; color: #8b939e; font: inherit; font-size: 12px; padding: 2px 12px; border-radius: 5px; cursor: pointer; }
+  .tabs button.on { background: #2a3038; color: #e6e8eb; }
+  /* 故事：每列一条线，每行一天 */
+  .st-scroll { overflow-x: auto; margin: 0 -2px; padding: 0 2px; }
+  .st-grid { display: grid; border: 1px solid #2a3038; border-radius: 9px; overflow: hidden; background: #181c22; }
+  .st-cell { border-bottom: 1px solid #23282f; border-right: 1px solid #23282f; padding: 6px; position: relative; min-width: 0; }
+  .st-corner, .st-head { background: #1f242b; }
+  .st-head { padding: 8px 8px 8px 10px; }
+  .st-title { font-weight: 650; font-size: 12px; line-height: 1.4; display: flex; gap: 6px; align-items: flex-start; }
+  .st-title i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); flex: none; margin-top: 4px; }
+  .st-arc { color: #8b939e; font-size: 11px; line-height: 1.5; margin-top: 4px; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .st-arc.open { -webkit-line-clamp: unset; }
+  .st-date { color: #8b939e; font: 10.5px ui-monospace, Menlo, monospace; display: flex; flex-direction: column; gap: 1px; padding-top: 8px; }
+  .st-date b { color: #c9ccd2; font-weight: 600; }
+  .st-date.today b, .st-date.today span { color: #f7768e; }
+  .st-day { display: flex; flex-direction: column; gap: 5px; padding-left: 13px; background: color-mix(in srgb, var(--c) calc(var(--h) * 100%), transparent); }
+  .st-day.rail::before, .st-gap.rail::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; width: 2px; background: var(--c); opacity: 0.45; }
+  .st-day.rail-start::before { top: 18px; }
+  .st-day.rail-end::before { bottom: calc(100% - 18px); }
+  .st-gap, .st-gap-date { padding: 0; height: 16px; }
+  .st-gap-date { color: #5c6470; font-size: 10px; text-align: center; line-height: 16px; }
+  .st-m { background: #252a32; border: 1px solid #343a44; border-left: 3px solid var(--c); border-radius: 6px; padding: 4px 6px 5px; cursor: pointer; }
+  .st-m:hover { border-color: var(--c); }
+  .st-m.key { background: color-mix(in srgb, var(--c) 15%, #252a32); }
+  .st-m.sel { outline: 2px solid var(--c); outline-offset: 1px; }
+  .st-k { display: flex; justify-content: space-between; gap: 4px; font-size: 10px; }
+  .st-time { color: #5c6470; }
+  .st-t { font-size: 12px; line-height: 1.4; margin-top: 1px; word-break: break-word; }
+  .st-detail { margin-top: 8px; padding: 10px 12px; border: 1px solid #2a3038; border-left: 3px solid var(--c); border-radius: 8px; background: #1f242b; }
+  .st-detail.empty { border-left-color: #2a3038; color: #5c6470; font-size: 11.5px; }
+  .st-eyebrow { font-size: 10.5px; color: #8b939e; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .st-eyebrow i { width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+  .st-quote { font-family: "Songti SC", "STSong", "Noto Serif SC", serif; font-size: 15px; line-height: 1.6; margin-top: 6px; }
+  .st-quote::before { content: "「"; color: #5c6470; }
+  .st-quote::after { content: "」"; color: #5c6470; }
+  .st-dtitle { font-size: 14px; font-weight: 600; margin-top: 6px; }
+  .st-outcome { font-size: 12.5px; color: #c9ccd2; margin-top: 6px; line-height: 1.6; }
+  .st-src { font-size: 10.5px; color: #5c6470; margin-top: 6px; }
+  .st-sugs-head { margin: 12px 0 6px; font-size: 11px; color: #bb9af7; letter-spacing: 0.08em; }
+  .st-sugs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; }
+  .st-sug { background: #1f242b; border: 1px solid #2a3038; border-top: 2px solid var(--c); border-radius: 8px; padding: 8px 10px; }
+  .st-sug-tag { font-size: 10.5px; color: var(--c); }
+  .st-sug-text { font-size: 12.5px; line-height: 1.6; margin-top: 3px; }
+  .st-basis { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  .st-basis span { font-size: 10.5px; color: #8b939e; background: #262b33; border-radius: 4px; padding: 0 6px; cursor: pointer; }
+  .st-basis span:hover { color: #e6e8eb; }
 </style>
 <div id="root" class="tl"></div>
 <script>
@@ -131,18 +178,44 @@
     removed: (e) => ({ mark: "✕", c: NONE, text: `「${e.title}」被删除` }),
   };
 
+  /** 组件的入口：顶部切换「故事 / 时间线」 */
   function render() {
     const t = data && data.space;
     if (!t) {
-      root.innerHTML = '<div class="hint">方向时间轴只在方向白板上有数据：它按整理记录和空间里白板的修改记录，画出每个方向随时间的投入和状态。</div>';
+      root.innerHTML = '<div class="hint">方向时间轴只在方向白板上有数据：它按整理记录、你的提问和空间里白板的修改记录，讲出思路是怎么走过来的。</div>';
       minder.setDigest("没有数据（不在方向白板上）");
       return;
     }
-    if (!t.directions.length && !t.organizes.length) {
-      root.innerHTML = '<div class="hint">还没有方向：整理一次方向后，这里会画出每个方向随时间的投入和状态。</div>';
-      minder.setDigest("还没有方向");
-      return;
-    }
+    const story = t.story || { threads: [], moments: [], suggestions: [] };
+    const view = minder.state.view || (story.moments.length ? "story" : "timeline");
+    const tabs = `<div class="tabs"><button data-view="story" class="${view === "story" ? "on" : ""}">故事</button><button data-view="timeline" class="${view === "timeline" ? "on" : ""}">时间线</button></div>`;
+    if (view === "story") {
+      if (playing) pause();
+      L = null;
+      renderStory(t, story, tabs);
+    } else if (!t.directions.length && !t.organizes.length) {
+      L = null;
+      root.innerHTML = tabs + '<div class="hint">还没有方向：整理一次方向后，这里会画出每个方向随时间的投入和状态。</div>';
+    } else renderTimeline(t, tabs);
+    minder.setDigest(digestOf(t, story));
+  }
+
+  /** 给模型看的一句话 */
+  function digestOf(t, story) {
+    const today = dayStart(t.now);
+    const recent = (ids) => { let n = 0; for (const b of t.boards) if (ids.includes(b.id)) for (const k in b.days) if (parseDay(k) > today - 14 * DAY) n += b.days[k]; return n; };
+    const hot = t.directions.map((d) => [d.title, recent(d.boards)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map((x) => `「${x[0]}」`);
+    const allDue = t.directions.flatMap((d) => d.due).filter((x) => !x.done);
+    const late = allDue.filter((x) => parseDay(x.due) < today).length;
+    return (
+      (story.moments.length ? `故事：${story.threads.length} 条线、${story.moments.length} 个关键时刻、${story.suggestions.length} 条建议；` : "还没有写故事；") +
+      `${t.directions.length} 个方向，整理过 ${t.organizes.length} 次` +
+      (hot.length ? `；近两周投入最多：${hot.join("")}` : "；近两周没有投入") +
+      (allDue.length ? `；${allDue.length} 个未完成的计划${late ? `，${late} 个已过期` : ""}` : "")
+    );
+  }
+
+  function renderTimeline(t, tabs) {
     const st = minder.state;
     const range = RANGES.find((r) => r.key === st.range) || RANGES[0];
     const sort = SORTS.find((s) => s.key === st.sort) || SORTS[0];
@@ -380,21 +453,100 @@
         shown.map(({ o, k }) => `<div class="chapter" data-chapter="${k}" id="chap-${k}"><span class="d">#${k + 1} ${md(o.at)}</span><span>${o.events.length ? o.events.map(ev).join("") : '<span class="note">没有结构变化</span>'}${o.note ? `<div class="note">${esc(o.note)}</div>` : ""}</span></div>`).join("") +
         "</div>"
       : "";
-    root.innerHTML = head + svg + '<div class="sub" id="sub"></div>' + legend + chapters;
+    root.innerHTML = tabs + head + svg + '<div class="sub" id="sub"></div>' + legend + chapters;
 
     L = { t, rows, allBins, clips: rows.map((l, i) => clipsOf(allBins[i])), bin, start, today, pastDays, totalDays, xd, top, events };
     if (ph !== null) ph = Math.min(ph, totalDays);
     paint();
+  }
 
-    // 给模型看的一句话
-    const hot = lanes.filter((l) => l.heat).sort((a, b) => b.heat - a.heat).slice(0, 3).map((l) => `「${l.d.title}」`);
-    const allDue = t.directions.flatMap((d) => d.due).filter((x) => !x.done);
-    const late = allDue.filter((x) => parseDay(x.due) < today).length;
-    minder.setDigest(
-      `${t.directions.length} 个方向，整理过 ${t.organizes.length} 次` +
-        (hot.length ? `；近两周投入最多：${hot.join("")}` : "；近两周没有投入") +
-        (allDue.length ? `；${allDue.length} 个未完成的计划${late ? `，${late} 个已过期` : ""}` : ""),
-    );
+  // ---------------- 故事 ----------------
+  const KINDS = {
+    起点: { g: "◇", c: "#7dcfff" }, 提出: { g: "◆", c: "#7dcfff" }, 追问: { g: "？", c: "#e0af68" }, 转折: { g: "↱", c: "#f7768e" },
+    发现: { g: "✦", c: "#bb9af7" }, 结论: { g: "●", c: "#9ece6a" }, 卡住: { g: "⊘", c: "#f7768e" }, 尝试: { g: "○", c: "#e0af68" },
+    坚持: { g: "≡", c: "#7aa2f7" }, 放弃: { g: "✕", c: "#8b939e" },
+  };
+  const THREAD_COLORS = ["#e0af68", "#7aa2f7", "#9ece6a", "#bb9af7", "#7dcfff", "#f7768e", "#ff9e64"];
+  const hm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  let selMoment = null;
+  const openArcs = new Set();
+
+  function renderStory(t, story, tabs) {
+    if (!story.moments.length) {
+      root.innerHTML = tabs + '<div class="hint">还没有故事。下次整理方向时，AI 会读你在各块白板上的提问，从头补出思路是怎么走过来的——分成几条线、每条线上的关键时刻，再写几条建议。点画布上的「整理方向」就能现在开始。</div>';
+      return;
+    }
+    const isOther = (th) => th.id === "other" || th.title === "其他";
+    const threads = [...story.threads.filter((x) => !isOther(x)), ...story.threads.filter(isOther)].filter((th) => story.moments.some((m) => m.thread === th.id));
+    const colorOf = new Map(threads.map((th, i) => [th.id, isOther(th) ? "#8b939e" : THREAD_COLORS[i % THREAD_COLORS.length]]));
+    const boardName = new Map(t.boards.map((b) => [b.id, b.name]));
+    const dirBoards = new Map(t.directions.map((d) => [d.id, d.boards]));
+    const dirTitle = new Map(t.directions.map((d) => [d.id, d.title]));
+    const days = [...new Set(story.moments.map((m) => dayKey(m.at)))].sort();
+    const byCell = new Map();
+    for (const m of story.moments) {
+      const k = m.thread + "|" + dayKey(m.at);
+      if (!byCell.has(k)) byCell.set(k, []);
+      byCell.get(k).push(m);
+    }
+    for (const list of byCell.values()) list.sort((a, b) => a.at - b.at);
+    // 每条线每天的投入：线上各方向依据的白板合计
+    const heatOf = (th, k) => { let n = 0; const seen = new Set(); for (const d of th.directions) for (const b of dirBoards.get(d) || []) { if (seen.has(b)) continue; seen.add(b); n += (t.boards.find((x) => x.id === b)?.days || {})[k] || 0; } return n; };
+    const maxHeat = Math.max(1, ...threads.flatMap((th) => days.map((k) => heatOf(th, k))));
+    const span = new Map(threads.map((th) => { const ds = story.moments.filter((m) => m.thread === th.id).map((m) => dayKey(m.at)); return [th.id, [ds.reduce((a, b) => (a < b ? a : b)), ds.reduce((a, b) => (a > b ? a : b))]]; }));
+    const cols = `48px repeat(${threads.length}, minmax(118px, 1fr))`;
+    let grid = `<div class="st-cell st-corner"></div>`;
+    for (const th of threads) {
+      const c = colorOf.get(th.id);
+      const open = openArcs.has(th.id);
+      grid += `<div class="st-cell st-head" style="--c:${c}"><div class="st-title"><i></i>${esc(th.title)}</div>` +
+        `<div class="st-arc${open ? " open" : ""}" data-arc="${esc(th.id)}" title="${esc(th.directions.map((d) => dirTitle.get(d)).filter(Boolean).join("、"))}">${esc(th.arc)}</div></div>`;
+    }
+    const todayKey = dayKey(t.now);
+    days.forEach((k, i) => {
+      if (i) {
+        const gap = Math.round((parseDay(k) - parseDay(days[i - 1])) / DAY) - 1;
+        if (gap > 0) {
+          grid += `<div class="st-cell st-gap-date">· ${gap} 天</div>`;
+          for (const th of threads) { const [a, b] = span.get(th.id); grid += `<div class="st-cell st-gap${a < k && b >= k ? " rail" : ""}" style="--c:${colorOf.get(th.id)}"></div>`; }
+        }
+      }
+      const d = new Date(parseDay(k));
+      grid += `<div class="st-cell st-date${k === todayKey ? " today" : ""}"><b>${d.getMonth() + 1}-${d.getDate()}</b><span>${k === todayKey ? "今天" : "周" + WEEK[d.getDay()]}</span></div>`;
+      for (const th of threads) {
+        const c = colorOf.get(th.id);
+        const [a, b] = span.get(th.id);
+        const rail = a === b ? "" : k === a ? " rail rail-start" : k === b ? " rail rail-end" : k > a && k < b ? " rail" : "";
+        const heat = heatOf(th, k) / maxHeat;
+        const ms = byCell.get(th.id + "|" + k) || [];
+        grid += `<div class="st-cell st-day${rail}" style="--c:${c};--h:${(heat * 0.14).toFixed(3)}">` +
+          ms.map((m) => { const kk = KINDS[m.kind] || KINDS.提出; return `<div class="st-m${m.key ? " key" : ""}${selMoment === m.id ? " sel" : ""}" data-m="${esc(m.id)}"><div class="st-k"><span style="color:${kk.c}">${kk.g} ${esc(m.kind)}</span><span class="st-time">${hm(m.at)}</span></div><div class="st-t">${esc(m.title)}</div></div>`; }).join("") +
+          `</div>`;
+      }
+    });
+    const sel = story.moments.find((m) => m.id === selMoment) || null;
+    const detail = sel
+      ? (() => {
+          const kk = KINDS[sel.kind] || KINDS.提出;
+          const th = story.threads.find((x) => x.id === sel.thread);
+          const d = new Date(sel.at);
+          return `<div class="st-detail" style="--c:${colorOf.get(sel.thread) || NONE}"><div class="st-eyebrow"><i></i>${esc(th ? th.title : "")} · <span style="color:${kk.c}">${kk.g} ${esc(sel.kind)}</span> · ${d.getMonth() + 1}-${d.getDate()} ${hm(sel.at)}</div>` +
+            (sel.quote ? `<div class="st-quote">${esc(sel.quote)}</div>` : `<div class="st-dtitle">${esc(sel.title)}</div>`) +
+            `<div class="st-outcome">${esc(sel.outcome)}</div>` +
+            `<div class="st-src">${sel.board ? `白板「${esc(boardName.get(sel.board) || "已删除的白板")}」` : ""}${sel.quote ? " · 引用的是你当时的原话" : ""}</div></div>`;
+        })()
+      : `<div class="st-detail empty">点一个时刻，看你当时怎么问的、得出了什么</div>`;
+    const momentById = new Map(story.moments.map((m) => [m.id, m]));
+    const sugs = story.suggestions.length
+      ? `<div class="st-sugs-head">从故事里看出来的</div><div class="st-sugs">` +
+        story.suggestions.map((s) => {
+          const c = s.thread ? colorOf.get(s.thread) || "#bb9af7" : "#bb9af7";
+          const th = s.thread && story.threads.find((x) => x.id === s.thread);
+          return `<div class="st-sug" style="--c:${c}"><div class="st-sug-tag">${esc(th ? th.title : "跨线的观察")}</div><div class="st-sug-text">${esc(s.text)}</div>` +
+            `<div class="st-basis">${s.basis.map((id) => momentById.get(id)).filter(Boolean).map((m) => { const d = new Date(m.at); return `<span data-m="${esc(m.id)}">${d.getMonth() + 1}-${d.getDate()} ${esc(m.title)}</span>`; }).join("")}</div></div>`;
+        }).join("") + "</div>"
+      : "";
+    root.innerHTML = tabs + `<div class="st-scroll"><div class="st-grid" style="grid-template-columns:${cols}">${grid}</div></div>` + detail + sugs;
   }
 
   /** 播放头所在的那一天（从起点算的序号） */
@@ -568,8 +720,11 @@
   }
 
   root.addEventListener("click", (e) => {
-    const el = e.target.closest("#play,[data-today],[data-range],[data-sort],[data-cluster],[data-focus],[data-due],[data-chapter],[data-toggle-chapters]");
+    const el = e.target.closest("[data-view],[data-m],[data-arc],#play,[data-today],[data-range],[data-sort],[data-cluster],[data-focus],[data-due],[data-chapter],[data-toggle-chapters]");
     if (!el) return;
+    if (el.dataset.view) { minder.setState({ view: el.dataset.view }); return render(); }
+    if (el.dataset.m) { selMoment = selMoment === el.dataset.m ? null : el.dataset.m; render(); const d = root.querySelector(".st-detail"); if (d && selMoment) d.scrollIntoView({ block: "nearest" }); return; }
+    if (el.dataset.arc) { openArcs.has(el.dataset.arc) ? openArcs.delete(el.dataset.arc) : openArcs.add(el.dataset.arc); return render(); }
     if (el.id === "play") return playing ? pause() : play();
     if ("today" in el.dataset) { pause(); ph = null; return paint(); }
     if (el.dataset.chapter !== undefined) {
