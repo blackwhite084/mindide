@@ -318,26 +318,43 @@ export function createStoryTools(ctx: StoryContext) {
         for (const a of list) askIndex.set(a.id, { ask: a, board: b.id, first: a.id === first?.id });
       }
       const stepErrors: string[] = [];
-      const resolved = (moments ?? []).map((raw, i) => {
+      // 找步骤：「白板id/步骤id」，也接受带方括号、# 的，或者只写步骤 id
+      const findStep = (ref: string) => {
+        const clean = ref.replace(/[\[\]#\s]/g, "");
+        const [a, b] = clean.includes("/") ? clean.split("/") : ["", clean];
+        const boards = a ? [a] : ctx.boards().map((x) => x.id);
+        for (const bid of boards) {
+          const st = ctx.trail(bid).steps.find((x) => x.id === b);
+          if (st) return { bid, st };
+        }
+      };
+      const resolved = (moments ?? []).map((given, i) => {
+        // 空字符串当作没写
+        const raw = Object.fromEntries(Object.entries(given).filter(([, v]) => !(typeof v === "string" && !v.trim()))) as typeof given;
         let m: Omit<typeof raw, "kind"> & { kind?: MomentKind } = raw;
+        let stepAt: number | undefined;
         if (raw.step) {
-          const [bid, sid] = raw.step.split("/");
-          const st = bid && sid ? ctx.trail(bid).steps.find((x) => x.id === sid) : undefined;
-          if (!st) stepErrors.push(`第 ${i + 1} 个时刻：没有步骤 ${raw.step}，编号照 space_trails 里方括号中的抄`);
-          else m = { ...raw, board: bid, ask: raw.ask ?? st.ask, kind: raw.kind ?? st.kind, title: raw.title ?? st.title, outcome: raw.outcome ?? st.outcome, ...(st.ask ? {} : { at: raw.at ?? localStamp(st.at) }) };
+          const found = findStep(raw.step);
+          if (!found) stepErrors.push(`第 ${i + 1} 个时刻：没有步骤 ${raw.step}，编号照 space_trails 里方括号中的抄（白板id/步骤id）`);
+          else {
+            const { bid, st } = found;
+            stepAt = st.at;
+            m = { ...raw, board: bid, ask: raw.ask ?? st.ask, kind: raw.kind ?? st.kind, title: raw.title ?? st.title, outcome: raw.outcome ?? st.outcome };
+          }
         }
         const hit = m.ask ? askIndex.get(m.ask.replace(/^#/, "")) : undefined;
-        return { m, hit, at: hit ? hit.ask.at : m.at ? parseAt(m.at, now) : undefined };
+        return { m, hit, given, at: hit ? hit.ask.at : stepAt ?? (m.at ? parseAt(m.at, now) : undefined) };
       });
       errors.push(...stepErrors);
       for (const r of resolved) if (r.at !== undefined && threadIds.has(r.m.thread)) earliest.set(r.m.thread, Math.min(earliest.get(r.m.thread) ?? Infinity, r.at));
-      resolved.forEach(({ m: raw, hit, at }, i) => {
+      resolved.forEach(({ m: raw, hit, at, given }, i) => {
         const m = { ...raw, board: raw.board ?? hit?.board };
         const where = `第 ${i + 1} 个时刻「${m.title ?? ""}」`;
-        if (!m.kind || !m.title || !m.outcome) return errors.push(`${where}：没有引用步骤时，kind、title、outcome 都要写`);
+        const got = JSON.stringify(given).slice(0, 160);
+        if (!m.kind || !m.title || !m.outcome) return errors.push(`${where}：要么用 step 引用脉络里的步骤，要么把 kind、title、outcome 写全（收到的是 ${got}）`);
         if (!threadIds.has(m.thread)) return errors.push(`${where}：没有线 ${m.thread}`);
-        if (m.ask && !hit) return errors.push(`${where}：没有提问 #${m.ask}，编号照 space_asks 里 # 后面的抄`);
-        if (at === undefined) return errors.push(`${where}：要么写 ask（提问编号），要么写 at（YYYY-MM-DD HH:mm）`);
+        if (m.ask && !hit && !raw.step) return errors.push(`${where}：没有提问 #${m.ask}，编号照 space_asks 里 # 后面的抄`);
+        if (at === undefined) return errors.push(`${where}：要么用 step 引用步骤，要么写 ask（提问编号）或 at（YYYY-MM-DD HH:mm）（收到的是 ${got}）`);
         if (m.board && !boardIds.has(m.board)) return errors.push(`${where}：白板 ${m.board} 不在这个空间里`);
         // 类型能从提问本身看出来的，先核对
         if (hit && trivialAsk(hit.ask.text)) return errors.push(`${where}：#${m.ask}「${hit.ask.text.slice(0, 20)}」是琐碎的提问，不算关键时刻；要记的是它前后那条有内容的提问，或者用 at 记白板里的结论`);

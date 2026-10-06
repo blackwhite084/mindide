@@ -7,7 +7,7 @@ import { lastSeqOf, readChanges } from "./changes.ts";
 import { storyContext, type SpaceBoard, type SpaceReader } from "./overview.ts";
 import { StoryStore } from "./story.ts";
 import { asksOf } from "./conversations.ts";
-import { compactTrail, freshAsks, readTrail, writeTrail, type BoardTrail } from "./trail.ts";
+import { compactTrail, freshAsks, readTrail, writeTrail, writtenBy, type BoardTrail } from "./trail.ts";
 import { BOARD_LINK, buildTimeline, directionsOf, OrganizeLog, REVIEW_TAG, STATUS_TAGS, type SpaceTimeline } from "./timeline.ts";
 import type { Board, BoardMeta, SpaceMeta } from "./types.ts";
 import { Workspace } from "./workspace.ts";
@@ -446,9 +446,10 @@ export class BoardManager {
     for (const b of [...this.spaceBoards(space)].sort((a, c) => a.createdAt - c.createdAt)) {
       const trail = this.trail(b.id);
       const asks = this.asks(b.id);
-      if (!freshAsks(trail, asks).length) continue;
+      const changes = reader.changes(b.id);
+      if (!freshAsks(trail, asks).length && !writtenBy(changes, trail.coveredUntil).length) continue;
       try {
-        writeTrail(this.dir(b.id), await compactTrail({ name: b.name, trail, asks, changes: reader.changes(b.id), modelKey }));
+        writeTrail(this.dir(b.id), await compactTrail({ name: b.name, trail, asks, changes, modelKey }));
         n++;
       } catch (err) {
         console.error(`[trail] ${b.name}`, err);
