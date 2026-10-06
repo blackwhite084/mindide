@@ -96,6 +96,20 @@ function buildDoc(code: string) {
   return `<!doctype html><html><head>${BOOTSTRAP}</head><body>${code}</body></html>`;
 }
 
+/**
+ * 在主页面上按下鼠标后，到松开之前所有组件的 iframe 都不接收鼠标：
+ * 否则拖动节点时鼠标划进 iframe，松开的事件进了组件，画布以为还在拖，节点会一直跟着鼠标走。
+ * 组件里自己的拖动（事件在 iframe 里面）不受影响
+ */
+if (typeof window !== "undefined") {
+  const hold = () => document.body.classList.add("pointer-held");
+  const release = () => document.body.classList.remove("pointer-held");
+  window.addEventListener("pointerdown", hold, true);
+  window.addEventListener("pointerup", release, true);
+  window.addEventListener("pointercancel", release, true);
+  window.addEventListener("blur", release);
+}
+
 const MIN_H = 40;
 const MAX_H = 900;
 
