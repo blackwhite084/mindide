@@ -108,6 +108,21 @@ export function quoteFrom(quote: string, asks: Ask[]): Ask | undefined {
 }
 
 const ID = /^[\w-]{1,32}$/;
+/** 时刻和提问相差这么久以内，算同一件事 */
+const ASK_WINDOW = 3 * 60_000;
+const QUOTE_MAX = 120;
+
+/** 时刻没写原话时，用同一时间（同一块白板）的那条提问补上 */
+export function askNear(at: number, asks: Ask[]): Ask | undefined {
+  let best: Ask | undefined;
+  for (const a of asks) if (Math.abs(a.at - at) <= ASK_WINDOW && (!best || Math.abs(a.at - at) < Math.abs(best.at - at))) best = a;
+  return best;
+}
+
+export const clipQuote = (text: string) => {
+  const t = text.replace(/\s+/g, " ").trim();
+  return t.length > QUOTE_MAX ? t.slice(0, QUOTE_MAX - 1) + "…" : t;
+};
 const DAY = 86_400_000;
 
 const stamp = (t: number) => {
@@ -269,9 +284,13 @@ export function createStoryTools(ctx: StoryContext) {
         if (at === undefined) return errors.push(`${where}：时间要写成 YYYY-MM-DD HH:mm：${m.at}`);
         if (m.board && !boardIds.has(m.board)) return errors.push(`${where}：白板 ${m.board} 不在这个空间里`);
         let quote = m.quote?.trim() || undefined;
+        const pool = m.board ? ctx.asks(m.board) : ctx.boards().flatMap((b) => ctx.asks(b.id));
         if (quote) {
-          const pool = m.board ? ctx.asks(m.board) : ctx.boards().flatMap((b) => ctx.asks(b.id));
-          if (!quoteFrom(quote, pool)) return errors.push(`${where}：原话「${quote.slice(0, 40)}」在${m.board ? "这块白板" : ""}用户的提问里找不到，请照 space_asks 摘录（可以用……省略），或者去掉 quote`);
+          if (!quoteFrom(quote, pool)) return errors.push(`${where}：原话「${quote.slice(0, 40)}」在${m.board ? "这块白板" : ""}用户的提问里找不到，请照 space_asks 摘录（可以用……省略），或者去掉 quote（会自动用同一时间的提问补上）`);
+        } else {
+          // 没写原话：同一时间的那条提问就是原话
+          const ask = askNear(at, pool);
+          if (ask) quote = clipQuote(ask.text);
         }
         added.push({
           id: "m" + nanoid(6),
@@ -328,7 +347,7 @@ export function createStoryTools(ctx: StoryContext) {
 export const STORY_RULES = `方向的故事（story_update）——方向树写「现在」，故事写「怎么走到这里」：
 - 线：横跨几个方向的同一件心事（例如「AI 时代，我的钱在哪」串起几个找机会的方向；「思考 IDE：做给谁、怎么不乱」串起产品相关的方向）。一般 2~5 条，零散的放进一条「其他」。arc 写这条线怎么走到现在，不写以后会怎样。
 - 关键时刻：真正改变了思路的那几下——提出了什么、追问什么、在哪里转了向、卡在哪、试了什么、得出了什么、坚持了什么、放弃了什么。用户的思路主要在他的提问里（space_asks），白板里的结论用来写 outcome。
-  - quote 摘用户的原话，可以用……省略中间；没有合适的原话（例如来自白板结论）就不写。
+  - at 写成那条提问的时间（space_asks 里的）并写上 board：没写 quote 时会自动用那条提问的原话；想只摘其中一句就写 quote（可以用……省略中间）。来自白板结论、没有对应提问的时刻，at 写结论出现的时间。
   - 同一个意思反复问只记一次（记成「追问」或「坚持」，outcome 里说问了几次）；测试、寒暄、「继续」「展开」这类不记。
   - 每条线每次整理 0~2 个；key 只给这条线最关键的那几刻。
   - 已经写下的时刻是历史，不要改；写错了才用 removeMoments 删掉重写。
