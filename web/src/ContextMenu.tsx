@@ -27,7 +27,8 @@ export function ContextMenu() {
     if (!menu) return;
     const close = (e: Event) => {
       if (e instanceof KeyboardEvent && e.key !== "Escape") return;
-      if (e.type === "pointerdown" && ref.current?.contains(e.target as Node)) return;
+      // 菜单内的点击和滚动（白板多时菜单要滚动才能看到旧白板和底部操作）不关闭
+      if ((e.type === "pointerdown" || e.type === "wheel") && ref.current?.contains(e.target as Node)) return;
       ui.closeMenu();
     };
     window.addEventListener("pointerdown", close, true);
