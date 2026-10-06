@@ -20,6 +20,8 @@ export interface SpaceRecord extends Omit<SpaceMeta, "organizing"> {
   triedAt?: number;
   /** 上次整理完成时每块白板记到的修改序号 */
   seen?: Record<string, number>;
+  /** 已经在方向白板上放过时间轴组件（用户删掉后不再放） */
+  timelinePlaced?: boolean;
 }
 
 interface Index {
@@ -152,7 +154,7 @@ export class BoardManager {
   }
 
   spaces(): SpaceMeta[] {
-    return this.spaceList.map(({ triedAt: _t, seen: _s, ...s }) => ({ ...s, ...(this.isOrganizing?.(s.id) ? { organizing: true } : {}) }));
+    return this.spaceList.map(({ triedAt: _t, seen: _s, timelinePlaced: _p, ...s }) => ({ ...s, ...(this.isOrganizing?.(s.id) ? { organizing: true } : {}) }));
   }
 
   has(id: string) {
@@ -328,7 +330,7 @@ export class BoardManager {
     return this.spaceList.find((s) => s.id === id);
   }
 
-  updateSpace(id: string, patch: Partial<Pick<SpaceRecord, "organizedAt" | "organizedNote" | "organizedFrom" | "triedAt" | "seen">>) {
+  updateSpace(id: string, patch: Partial<Pick<SpaceRecord, "organizedAt" | "organizedNote" | "organizedFrom" | "triedAt" | "seen" | "timelinePlaced">>) {
     const s = this.spaceRecord(id);
     if (!s) return;
     Object.assign(s, patch);

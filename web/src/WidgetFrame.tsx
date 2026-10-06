@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardNode, WidgetPreview, WidgetWrite } from "../../server/types.ts";
+import type { SpaceTimeline } from "../../server/timeline.ts";
 import { cleanDigest, cleanState, runHash, STATE_MAX } from "../../server/widget.ts";
 import { client } from "./client.ts";
 import { ui } from "./ui.ts";
@@ -98,17 +99,54 @@ function buildDoc(code: string) {
 const MIN_H = 40;
 const MAX_H = 900;
 
+/** 方向白板上的组件额外拿到空间的时间轴数据；同一空间的组件共用一次请求 */
+const timelines = new Map<string, { key: string; data: Promise<SpaceTimeline | null> }>();
+const TIMELINE_DEBOUNCE = 800;
+
+function useSpaceTimeline() {
+  const state = useSyncExternalStore(client.subscribe, client.getState);
+  const board = state.boards.find((b) => b.id === state.board);
+  const space = board?.kind === "overview" ? state.spaces.find((s) => s.id === board.space) : undefined;
+  // 整理完成、空间里的白板（含方向白板本身：状态、日期）有改动时重新取
+  const key = space
+    ? [space.id, space.organizedAt, ...state.boards.filter((b) => b.space === space.id).map((b) => b.updatedAt)].join(":")
+    : "";
+  const [got, setGot] = useState<{ space: string; data: SpaceTimeline | null }>();
+  useEffect(() => {
+    if (!space) return;
+    let live = true;
+    const t = setTimeout(() => {
+      const hit = timelines.get(space.id);
+      if (!hit || hit.key !== key) {
+        timelines.set(space.id, {
+          key,
+          data: fetch(`/api/spaces/${space.id}/timeline`)
+            .then((r) => (r.ok ? r.json() : null))
+            .catch(() => null),
+        });
+      }
+      timelines.get(space.id)!.data.then((data) => live && setGot({ space: space.id, data }));
+    }, got ? TIMELINE_DEBOUNCE : 0);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [key, space?.id]);
+  return space && got?.space === space.id ? got.data : null;
+}
+
 /** 给组件看的白板数据（只读）；组件自己的代码不给 */
 function useBoardData(self: BoardNode) {
   const nodes = useSyncExternalStore(client.subscribe, () => client.state.nodes);
   const edges = useSyncExternalStore(client.subscribe, () => client.state.edges);
+  const space = useSpaceTimeline();
   return useMemo(
     () => ({
       self: { id: self.id, title: self.title, summary: self.summary, parentId: self.parentId, tags: self.tags ?? [] },
       props: self.widget?.props ?? {},
       nodes: [...nodes.values()]
         .filter((n) => !n.draft)
-        .map(({ id, title, summary, md, parentId, kind, tags, seq, createdAt }) => ({
+        .map(({ id, title, summary, md, parentId, kind, tags, seq, createdAt, due }) => ({
           id,
           title,
           summary,
@@ -118,10 +156,12 @@ function useBoardData(self: BoardNode) {
           tags: tags ?? [],
           seq,
           createdAt,
+          ...(due ? { due } : {}),
         })),
       edges: [...edges.values()].map(({ source, target, dir, label, reverseLabel }) => ({ source, target, dir, label, reverseLabel })),
+      space,
     }),
-    [nodes, edges, self.id, self.title, self.summary, self.parentId, self.tags, self.widget?.props],
+    [nodes, edges, space, self.id, self.title, self.summary, self.parentId, self.tags, self.widget?.props],
   );
 }
 

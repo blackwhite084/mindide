@@ -2,11 +2,12 @@
 // 方向白板上的 AI 可以读空间里的其他白板（space_boards / space_board_read），但只改方向白板自己
 import { Type } from "typebox";
 import { defineTool } from "./activity.ts";
-import { changeText } from "./changes.ts";
+import { asActor, changeText } from "./changes.ts";
 import { firstLine, type BoardStore } from "./store.ts";
 import type { BoardManager } from "./boards.ts";
-import { historyText, ORGANIZE_TASK, type SpaceTimeline } from "./timeline.ts";
+import { historyText, isDirection, ORGANIZE_TASK, type SpaceTimeline } from "./timeline.ts";
 import type { Change, Task } from "./types.ts";
+import type { Workspace } from "./workspace.ts";
 
 export interface SpaceBoard {
   id: string;
@@ -185,6 +186,31 @@ function organizeInstructions(manual: boolean, touched: string[], history: strin
 最终回答只写两三句话（不超过 120 字，不要列表和标题），说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）；它会显示在方向白板顶部。${history ? `\n\n${history}` : ""}`;
 }
 
+/** 方向白板顶部的时间轴组件 */
+export const TIMELINE_WIDGET = "thought-flow/directions";
+
+/** 在方向白板最前面放一个时间轴组件：比所有主题和分组都早，排在第一列最上面 */
+function placeTimeline(ws: Workspace) {
+  const { board } = ws.store;
+  if (board.nodes.some((n) => n.widget?.ref === TIMELINE_WIDGET)) return;
+  const roots = board.nodes.filter((n) => !n.parentId && !n.scope);
+  const first = Math.min(Date.now(), ...roots.map((n) => n.createdAt), ...board.groups.filter((g) => !g.scope).map((g) => g.order));
+  // 已经定下分列时跟着放进第一列，否则没有列号的会排到最后一列
+  const cols = [...roots.map((n) => n.col), ...board.groups.map((g) => g.col)].filter((c): c is number => c !== undefined);
+  asActor({ kind: "system", name: "系统" }, () =>
+    ws.store.createNode({
+      kind: "widget",
+      title: "方向时间轴",
+      md: "",
+      widget: { ref: TIMELINE_WIDGET, props: {} },
+      parentId: null,
+      open: true,
+      createdAt: first - 1,
+      ...(cols.length ? { col: Math.min(...cols) } : {}),
+    }),
+  );
+}
+
 /** 多久检查一次 */
 const CHECK_MS = 10 * 60_000;
 /** 启动后第一次检查 */
@@ -243,6 +269,15 @@ export class OverviewScheduler {
     return pending >= ENOUGH || (pending > 0 && now - (s.organizedAt ?? 0) >= STALE);
   }
 
+  /** 方向白板上还没放过时间轴组件时放一个：第一次整理时，或打开已经有方向的方向白板时 */
+  ensureTimeline(space: string, ws: Workspace, organizing = false) {
+    const s = this.boards.spaceRecord(space);
+    if (!s || s.timelinePlaced) return;
+    if (!organizing && !ws.store.board.nodes.some(isDirection)) return;
+    placeTimeline(ws);
+    this.boards.updateSpace(space, { timelinePlaced: true });
+  }
+
   /** 整理一次；manual：用户点了「整理方向」 */
   async organize(id: string, manual: boolean) {
     const s = this.boards.spaceRecord(id);
@@ -260,6 +295,7 @@ export class OverviewScheduler {
         .filter((n) => n && !n.draft)
         .slice(-MAX_TOUCHED)
         .map((n) => `[${n!.id}]「${n!.title || firstLine(n!.md, 16) || "未命名"}」`);
+      this.ensureTimeline(id, ws, true);
       // 整理前的样子记成一个版本，事后可以对比这次改了什么
       const before = ws.versions.commit("整理方向前", ws.main.messages);
       const t = this.boards.timeline(id);

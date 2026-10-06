@@ -131,6 +131,7 @@ app.get("/ws", { websocket: true }, async (socket) => {
   const attach = async (id: string) => {
     off?.();
     ws = await boards.get(id);
+    if (boards.isOverview(id)) overview.ensureTimeline(boards.spaceOf(id), ws);
     off = ws.store.onMessage(send);
     for (const m of ws.snapshot()) send(m);
   };
