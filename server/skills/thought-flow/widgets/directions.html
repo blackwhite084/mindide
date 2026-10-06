@@ -50,6 +50,7 @@
   const LABEL_W = 132;
   const ROW_H = 26;
   const BAR_MAX = 17;
+  const CLUSTER_GAP = 7;
   const root = document.getElementById("root");
   let data = null;
   let hover = "";
@@ -59,6 +60,8 @@
   const parseDay = (k) => new Date(k + "T00:00:00").getTime();
   const md = (t) => { const d = new Date(t); return (d.getMonth() + 1) + "-" + d.getDate(); };
   const color = (s) => STATUS[s] || NONE;
+  /** 分组的颜色由名字决定 */
+  const hue = (name) => { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h} 45% 62%)`; };
   const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
   /** 某个时刻的状态：最后一个不晚于它的变化；更早时用第一个 */
@@ -118,7 +121,29 @@
         ? b.heat - a.heat
         : rank(a.d.statuses.at(-1)?.status) - rank(b.d.statuses.at(-1)?.status) || b.heat - a.heat,
     );
+    // 聚集分组：同一分组的方向挨在一起（组内仍按上面的排序），分组按组里最靠前的方向排，没分组的放最后
+    const groupTitle = new Map((t.groups || []).map((g) => [g.id, g.title]));
+    const canCluster = t.directions.some((d) => d.groupId && groupTitle.has(d.groupId));
+    const cluster = canCluster && st.cluster !== false;
+    if (cluster) {
+      const first = new Map();
+      lanes.forEach((l, i) => { const g = groupTitle.has(l.d.groupId) ? l.d.groupId : ""; if (!first.has(g)) first.set(g, i); });
+      const key = (l) => { const g = groupTitle.has(l.d.groupId) ? l.d.groupId : ""; return g ? first.get(g) : Infinity; };
+      lanes.forEach((l, i) => (l.i = i));
+      lanes.sort((a, b) => key(a) - key(b) || a.i - b.i);
+    }
     const rows = looseLane ? [...lanes, looseLane] : lanes;
+    // 每行的位置：分组之间（以及「未归入方向」前）空一点
+    const groupOf = (l) => (l.loose ? "loose" : cluster && groupTitle.has(l.d.groupId) ? l.d.groupId : "");
+    const ys = [];
+    let yy = 0;
+    rows.forEach((l, i) => {
+      if (i && groupOf(l) !== groupOf(rows[i - 1]) && (cluster || l.loose)) yy += CLUSTER_GAP;
+      ys.push(yy);
+      yy += ROW_H;
+    });
+    const bottom = yy;
+    const labelX = cluster ? 9 : 0;
 
     // 每个格子的投入
     const bins = rows.map((l) => {
@@ -131,18 +156,33 @@
       return out;
     });
     const max = Math.max(1, ...bins.flat().map((b) => b.v));
-    const h = rows.length * ROW_H + 18;
+    const h = bottom + 18;
     let svg = `<svg width="${width}" height="${h}" viewBox="0 0 ${width} ${h}">`;
     // 未来：浅色底
-    if (future) svg += `<rect x="${x(today + DAY)}" y="0" width="${x(start + totalDays * DAY) - x(today + DAY)}" height="${rows.length * ROW_H}" fill="rgba(122,162,247,0.05)"/>`;
+    if (future) svg += `<rect x="${x(today + DAY)}" y="0" width="${x(start + totalDays * DAY) - x(today + DAY)}" height="${bottom}" fill="rgba(122,162,247,0.05)"/>`;
+    // 分组的竖条：把同组的泳道串起来
+    if (cluster) {
+      let i = 0;
+      while (i < rows.length) {
+        const g = groupOf(rows[i]);
+        let j = i;
+        while (j + 1 < rows.length && groupOf(rows[j + 1]) === g) j++;
+        if (g && g !== "loose") {
+          const c = hue(groupTitle.get(g));
+          svg += `<rect data-group="${esc(g)}" x="0" y="${ys[i] + 3}" width="3" height="${ys[j] + ROW_H - ys[i] - 6}" rx="1.5" fill="${c}" fill-opacity="0.75"/>` +
+            `<rect data-group="${esc(g)}" x="-2" y="${ys[i]}" width="9" height="${ys[j] + ROW_H - ys[i]}" fill="transparent"/>`;
+        }
+        i = j + 1;
+      }
+    }
     rows.forEach((l, i) => {
-      const y0 = i * ROW_H;
+      const y0 = ys[i];
       const base = y0 + ROW_H - 5;
       const d = l.d;
       const status = d.statuses.at(-1)?.status;
       svg += `<line x1="${LABEL_W}" y1="${base + 0.5}" x2="${width}" y2="${base + 0.5}" stroke="#2a3038"/>`;
-      svg += `<text class="lane-label${l.loose ? " muted" : ""}" data-focus="${esc(d.id)}" x="0" y="${base - 3}">` +
-        (l.loose ? "" : `<tspan fill="${color(status)}">●</tspan> `) + `${esc(clip(d.title, 9))}</text>`;
+      svg += `<text class="lane-label${l.loose ? " muted" : ""}" data-focus="${esc(d.id)}" x="${labelX}" y="${base - 3}">` +
+        (l.loose ? "" : `<tspan fill="${color(status)}">●</tspan> `) + `${esc(clip(d.title, cluster ? 8 : 9))}</text>`;
       // 方向出现之后：一条细线表示它还在
       const since = l.loose ? start : Math.max(start, dayStart(d.since));
       if (!l.loose && since <= today) svg += `<line x1="${x(since)}" y1="${base - 0.5}" x2="${x(today + DAY)}" y2="${base - 0.5}" stroke="${color(status)}" stroke-opacity="0.35" stroke-width="1.5"/>`;
@@ -179,9 +219,9 @@
     });
     // 今天
     const tx = x(today + DAY);
-    svg += `<line x1="${tx}" y1="0" x2="${tx}" y2="${rows.length * ROW_H}" stroke="#7aa2f7" stroke-opacity="0.6" stroke-dasharray="3 3"/>`;
+    svg += `<line x1="${tx}" y1="0" x2="${tx}" y2="${bottom}" stroke="#7aa2f7" stroke-opacity="0.6" stroke-dasharray="3 3"/>`;
     // 刻度：起点、中间、今天、未来的终点
-    const ay = rows.length * ROW_H + 12;
+    const ay = bottom + 12;
     const ticks = [[start, "start"], [start + Math.floor(pastDays / 2) * DAY, "middle"], [today, "end"]];
     if (future) ticks.push([start + (totalDays - 1) * DAY, "end"]);
     ticks.forEach(([time, anchor], i) => {
@@ -195,7 +235,8 @@
       `<span class="seg">${list.map((r) => `<button data-${name}="${r.key}" class="${r.key === cur ? "on" : ""}">${r.label}</button>`).join("")}</span>`;
     const legend = ORDER.map((s) => `<span><i style="background:${STATUS[s]}"></i>${s}</span>`).join("") +
       (t.directions.some((d) => d.due.length) ? `<span style="color:#e0af68">▲ 计划</span>` : "");
-    const head = `<div class="bar">${seg(RANGES, range.key, "range")}${seg(SORTS, sort.key, "sort")}<span class="legend">${legend}</span></div>`;
+    const toggle = canCluster ? `<span class="seg"><button data-cluster class="${cluster ? "on" : ""}" title="同一分组的方向排在一起">聚集分组</button></span>` : "";
+    const head = `<div class="bar">${seg(RANGES, range.key, "range")}${seg(SORTS, sort.key, "sort")}${toggle}<span class="legend">${legend}</span></div>`;
     const since = t.recordsSince && t.recordsSince > start ? `修改记录从 ${md(t.recordsSince)} 开始，更早的投入只算了白板创建那天。` : "";
     const info = `<div class="info" id="info">${hover || esc(since) || "柱高是投入（用户每次修改、AI 每轮对话各算一次），颜色是当时的状态；点方向名定位到它"}</div>`;
 
@@ -261,6 +302,13 @@
       const names = t.boards.filter((x) => l.d.boards.includes(x.id) && Object.keys(x.days).some((k) => { const at = parseDay(k); return at >= b.s && at < b.s + root._bin * DAY; })).map((x) => x.name);
       return setInfo(`<b>${esc(l.d.title)}</b> · ${span} · 投入 ${b.v}${s ? ` · ${s}` : ""}${names.length ? ` · ${esc(names.join("、"))}` : ""}`);
     }
+    if (el.dataset.group) {
+      const g = t.groups.find((x) => x.id === el.dataset.group);
+      const ds = t.directions.filter((d) => d.groupId === el.dataset.group);
+      const lanes = root._rows.filter((l) => !l.loose && l.d.groupId === el.dataset.group);
+      const heat = lanes.reduce((n, l) => n + (l.heat || 0), 0);
+      if (g) return setInfo(`<b>分组「${esc(g.title)}」</b> · ${ds.length} 个方向 · 近两周投入 ${heat}`);
+    }
     if (el.dataset.due) {
       const item = t.directions.flatMap((d) => d.due).find((x) => x.id === el.dataset.due);
       if (item) return setInfo(`<b>${esc(item.due)}</b> 计划「${esc(item.title)}」${item.done ? " · 已完成" : parseDay(item.due) < dayStart(t.now) ? " · 已过期" : ""}`);
@@ -279,10 +327,11 @@
   root.addEventListener("mouseleave", () => setInfo(""));
 
   root.addEventListener("click", (e) => {
-    const el = e.target.closest("[data-range],[data-sort],[data-focus],[data-due],[data-toggle-log]");
+    const el = e.target.closest("[data-range],[data-sort],[data-cluster],[data-focus],[data-due],[data-toggle-log]");
     if (!el) return;
     if (el.dataset.range) minder.setState({ range: el.dataset.range });
     else if (el.dataset.sort) minder.setState({ sort: el.dataset.sort });
+    else if ("cluster" in el.dataset) minder.setState({ cluster: minder.state.cluster === false });
     else if ("toggleLog" in el.dataset) minder.setState({ logOpen: !minder.state.logOpen });
     else if (el.dataset.due) return minder.focusNode(el.dataset.due);
     else if (el.dataset.focus) return minder.focusNode(el.dataset.focus);

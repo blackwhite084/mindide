@@ -79,7 +79,7 @@ export const WIDGET_GUIDE = `代码是一份自包含的 HTML 片段（可含 <s
 - 读白板数据：window.minder.onData(cb) 注册回调，拿到数据和数据变化时都会调用，参数 data = { self, nodes, edges, state }。
   self 是本节点 { id, title, summary, parentId, tags }；nodes 是所有节点 [{ id, title, summary, md, parentId, kind, tags, seq, createdAt }]（组件节点的 md 为空；有序子节点按 seq、再按 createdAt 排）；
   edges 是关系线 [{ source, target, dir, label, reverseLabel }]。辅助方法：minder.children(id)、minder.node(id)。节点设了日期时有 due（YYYY-MM-DD）。
-  方向白板上还有 data.space：空间的时间轴（boards 每块白板每天的投入 days、directions 每个方向的依据白板 / 起点 since / 状态变化 statuses / 日期 due、organizes 每次整理的变化 events），其他白板上为 null。
+  方向白板上还有 data.space：空间的时间轴（boards 每块白板每天的投入 days、directions 每个方向的依据白板 / 起点 since / 状态变化 statuses / 日期 due / 分组 groupId、groups 分组、organizes 每次整理的变化 events），其他白板上为 null。
   需要展示白板内容（例如把子节点画成图表、时间线、关系图）时用它，数据变了要能重新渲染。
 - 持久化状态：用户在组件里的输入、勾选、进度等需要保留的东西，用 minder.setState(patch) 保存（浅合并，值为 null 删除该键；只放 JSON，≤ 64KB），
   刷新或重新打开后从 data.state（或 minder.state）恢复；不要用 localStorage。状态变化后用 minder.setDigest(text) 写一句话描述当前状态（≤ 200 字，例如「已完成 3/5 项」），模型平时只看到这句话。

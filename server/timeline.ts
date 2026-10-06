@@ -64,7 +64,11 @@ export interface SpaceTimeline {
     statuses: { at: number; status?: string }[];
     /** 方向子树里设了日期的节点 */
     due: DueItem[];
+    /** 所在的分组（方向白板上用 canvas_group 分的大类） */
+    groupId?: string;
   })[];
+  /** 方向白板上的分组，按画布上的先后 */
+  groups: { id: string; title: string }[];
   organizes: { at: number; note?: string; events: DirectionEvent[] }[];
   /** 修改记录从什么时候开始有：更早的投入量统计不到 */
   recordsSince?: number;
@@ -282,12 +286,14 @@ export function buildTimeline({ board, log, boards, changes }: TimelineInput): S
     const created = Math.min(nodes.get(d.id)!.createdAt, ...list.filter((b) => d.boards.includes(b.id)).map((b) => b.createdAt));
     // 整理之后用户又改了状态
     if (!statuses.length || statuses[statuses.length - 1].status !== d.status) statuses.push({ at: statuses.length ? now : created, ...(d.status ? { status: d.status } : {}) });
-    return { ...d, since: Math.min(since ?? created, created), statuses, due: due.get(d.id) ?? [] };
+    const groupId = nodes.get(d.id)!.groupId;
+    return { ...d, since: Math.min(since ?? created, created), statuses, due: due.get(d.id) ?? [], ...(groupId ? { groupId } : {}) };
   });
   return {
     now,
     boards: list,
     directions,
+    groups: [...(board.groups ?? [])].sort((a, b) => a.order - b.order).map((g) => ({ id: g.id, title: g.title || "未命名分组" })),
     organizes: log.map(({ at, note, events }) => ({ at, ...(note ? { note } : {}), events })),
     ...(recordsSince !== undefined ? { recordsSince } : {}),
   };
