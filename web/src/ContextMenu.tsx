@@ -71,6 +71,18 @@ export function ContextMenu() {
                 {item.label}
               </span>
               {item.hint && <span className="ctx-hint">{item.hint}</span>}
+              {item.more && (
+                <span
+                  className="ctx-more"
+                  title="更多操作"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    ui.openMenu({ ...menu, items: item.more!() });
+                  }}
+                >
+                  ⋯
+                </span>
+              )}
             </button>
           );
         })}

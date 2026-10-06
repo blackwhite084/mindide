@@ -10,6 +10,8 @@ export type MenuItem =
       active?: boolean;
       /** 缩进到上面的分组标题之下 */
       indent?: boolean;
+      /** 悬停时右侧出现「⋯」，点开换成这些针对该项的操作（重命名、删除…） */
+      more?: () => MenuItem[];
     }
   | { sep: true }
   /** group：分组标题（下面跟着缩进的项），比普通小标题醒目 */

@@ -205,15 +205,58 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
   const open = (e: React.MouseEvent) => {
     const menu = menuAt(e);
     const others = state.spaces.filter((s) => s.id !== current?.space);
-    const item = (b: BoardMeta, label: string, hint: string, indent = false) => ({
+    // 普通白板悬停出现「⋯」：重命名、移走、删除；方向白板属于空间本身，不能改名、移走或单独删除
+    const actions = (b: BoardMeta): MenuItem[] => [
+      { title: b.name },
+      {
+        label: "重命名…",
+        onClick: () =>
+          menu.form(
+            <TextForm
+              title="重命名"
+              initial={b.name}
+              confirm="保存"
+              onSubmit={(name) => client.send({ type: "boards:rename", id: b.id, name })}
+            />,
+          ),
+      },
+      ...(others.length
+        ? [
+            {
+              label: "移到其他空间…",
+              onClick: () =>
+                menu.items([
+                  { title: `把「${b.name}」移到` },
+                  ...others.map((s) => ({ label: s.name, onClick: () => client.send({ type: "boards:move", id: b.id, space: s.id }) })),
+                ]),
+            },
+          ]
+        : []),
+      { sep: true },
+      {
+        label: "删除…",
+        danger: true,
+        onClick: () =>
+          menu.form(
+            <TextForm
+              title={`删除「${b.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
+              confirm="删除"
+              danger
+              withInput={false}
+              onSubmit={() => client.send({ type: "boards:delete", id: b.id })}
+            />,
+          ),
+      },
+    ];
+    const item = (b: BoardMeta, label: string, hint: string, indent = false): MenuItem => ({
       label,
       hint,
       active: b.id === state.board,
       indent,
       onClick: () => b.id !== state.board && client.send({ type: "boards:switch", id: b.id }),
+      more: b.kind ? undefined : () => actions(b),
     });
-    const boards = inSpace.filter((b) => !b.kind);
-    const groups = byDirection(boards);
+    const groups = byDirection(inSpace.filter((b) => !b.kind));
     menu.items([
       { title: space ? `「${space.name}」的白板` : "白板" },
       ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space)), { sep: true as const }] : []),
@@ -235,67 +278,6 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
             />,
           ),
       },
-      ...(current
-        ? [
-            {
-              label: "重命名当前白板",
-              onClick: () =>
-                menu.form(
-                  <TextForm
-                    title="重命名"
-                    initial={current.name}
-                    confirm="保存"
-                    onSubmit={(name) => client.send({ type: "boards:rename", id: current.id, name })}
-                  />,
-                ),
-            },
-          ]
-        : []),
-      // 方向白板属于空间本身，不能移走或单独删除
-      ...(current && !current.kind
-        ? [
-            ...(others.length
-              ? [
-                  {
-                    label: "移到其他空间…",
-                    onClick: () =>
-                      menu.items([
-                        { title: `把「${current.name}」移到` },
-                        ...others.map((s) => ({ label: s.name, onClick: () => client.send({ type: "boards:move", id: current.id, space: s.id }) })),
-                      ]),
-                  },
-                ]
-              : []),
-          ]
-        : []),
-      // 在方向白板上也能删，不用先切过去；方向白板本身不在列表里
-      ...(boards.length
-        ? [
-            {
-              label: "删除白板…",
-              danger: true,
-              onClick: () =>
-                menu.items([
-                  { title: "删除哪块白板？" },
-                  ...boards.map((b) => ({
-                    label: b.name,
-                    hint: `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`,
-                    active: b.id === state.board,
-                    onClick: () =>
-                      menu.form(
-                        <TextForm
-                          title={`删除「${b.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
-                          confirm="删除"
-                          danger
-                          withInput={false}
-                          onSubmit={() => client.send({ type: "boards:delete", id: b.id })}
-                        />,
-                      ),
-                  })),
-                ]),
-            },
-          ]
-        : []),
     ]);
   };
 
