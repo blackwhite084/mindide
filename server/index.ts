@@ -113,6 +113,13 @@ app.get<{ Params: { skill: string; name: string } }>("/api/widgets/:skill/:name"
   return reply.type("text/plain; charset=utf-8").header("cache-control", "no-store").send(t.code);
 });
 
+/** 空间的方向时间轴数据（方向白板上的时间轴组件取） */
+app.get<{ Params: { space: string } }>("/api/spaces/:space/timeline", async (req, reply) => {
+  const t = boards.timeline(req.params.space);
+  if (!t) return reply.code(404).send({ error: "空间不存在" });
+  return reply.header("cache-control", "no-store").send(t);
+});
+
 if (existsSync(WEB_DIST)) await app.register(fastifyStatic, { root: WEB_DIST });
 
 app.get("/ws", { websocket: true }, async (socket) => {

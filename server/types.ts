@@ -114,6 +114,8 @@ export interface BoardNode {
   seq?: number;
   /** 自定义标签：可以标记为任何东西（状态、类型、用户的偏好……），用于筛选和定位 */
   tags?: string[];
+  /** 日期（YYYY-MM-DD）：计划在什么时候做、截止日期、预计的里程碑 */
+  due?: string;
   /** 顶层分列时在第几列（只对根节点有效）；AI 一轮结束时定下来，之后手动编辑不再重排 */
   col?: number;
   lastEdit?: LastEdit;

@@ -5,17 +5,13 @@ import { DATA_DIR } from "./paths.ts";
 import { BoardStore, firstLine } from "./store.ts";
 import { lastSeqOf, readChanges } from "./changes.ts";
 import type { SpaceBoard, SpaceReader } from "./overview.ts";
-import type { BoardMeta, SpaceMeta } from "./types.ts";
+import { BOARD_LINK, buildTimeline, OrganizeLog, REVIEW_TAG, STATUS_TAGS, type SpaceTimeline } from "./timeline.ts";
+import type { Board, BoardMeta, SpaceMeta } from "./types.ts";
 import { Workspace } from "./workspace.ts";
 
 export const DEFAULT_NAME = "未命名白板";
 export const DEFAULT_SPACE = "默认空间";
 const OVERVIEW_NAME = "方向";
-/** 方向白板正文里指向其他白板的链接：[白板名](#board=id)，或指向其中的节点 [标题](#board=id/节点id) */
-const BOARD_LINK = /\(#board=([\w-]+)(?:\/[\w-]+)?\)/g;
-const STATUS_TAGS = new Set(["萌芽", "升温", "持续", "冷却", "临时"]);
-/** /review 写的复盘主题，不算方向 */
-const REVIEW_TAG = "复盘";
 type Directions = NonNullable<BoardMeta["directions"]>;
 
 /** 空间的持久化记录 */
@@ -370,7 +366,47 @@ export class BoardManager {
       store: (id) => (inSpace(id) ? (this.loaded.get(id)?.store ?? new BoardStore(join(this.dir(id), "board.json"))) : undefined),
       changes: (id) => (inSpace(id) ? (this.loaded.get(id)?.changes.all() ?? readChanges(join(this.dir(id), "changes.jsonl"))) : []),
       seen: () => this.spaceRecord(space)?.seen ?? {},
+      timeline: () => this.timeline(space),
     };
+  }
+
+  private logs = new Map<string, OrganizeLog>();
+
+  /** 空间的整理日志；第一次读取时从方向白板的版本记录里补出以前的整理 */
+  organizeLog(space: string): OrganizeLog | undefined {
+    const s = this.spaceRecord(space);
+    if (!s) return;
+    let log = this.logs.get(s.overview);
+    if (!log) {
+      const dir = this.dir(s.overview);
+      log = new OrganizeLog(dir, () => {
+        const file = join(dir, "versions.json");
+        const versions = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")).versions ?? []) : [];
+        return { versions, note: s.organizedAt && s.organizedNote ? { at: s.organizedAt, text: s.organizedNote } : undefined };
+      });
+      this.logs.set(s.overview, log);
+    }
+    return log;
+  }
+
+  /** 方向白板现在的内容：已加载的用内存里的，没加载的从文件读 */
+  private overviewBoard(space: string): Board | undefined {
+    const s = this.spaceRecord(space);
+    return s && (this.loaded.get(s.overview)?.store ?? new BoardStore(join(this.dir(s.overview), "board.json"))).board;
+  }
+
+  /** 方向时间轴组件和整理方向的 AI 用的数据 */
+  timeline(space: string): SpaceTimeline | undefined {
+    const board = this.overviewBoard(space);
+    const log = this.organizeLog(space);
+    if (!board || !log) return;
+    const reader = this.reader(space);
+    return buildTimeline({
+      board,
+      log: log.entries,
+      boards: this.spaceBoards(space).map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt })),
+      changes: (id) => reader.changes(id),
+    });
   }
 
   /** 空间的方向白板，已加载时 */

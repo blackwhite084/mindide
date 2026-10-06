@@ -5,6 +5,7 @@ import { defineTool } from "./activity.ts";
 import { changeText } from "./changes.ts";
 import { firstLine, type BoardStore } from "./store.ts";
 import type { BoardManager } from "./boards.ts";
+import { historyText, ORGANIZE_TASK, type SpaceTimeline } from "./timeline.ts";
 import type { Change, Task } from "./types.ts";
 
 export interface SpaceBoard {
@@ -28,6 +29,8 @@ export interface SpaceReader {
   changes(id: string): Change[];
   /** 上次整理时每块白板记到的修改序号；没整理过时为空 */
   seen(): Record<string, number>;
+  /** 方向的历史：整理日志、每块白板每天的投入量、日期 */
+  timeline(): SpaceTimeline | undefined;
 }
 
 const DAY = 86_400_000;
@@ -122,7 +125,20 @@ export function createSpaceTools(space: SpaceReader) {
     },
   });
 
-  return [boards, read];
+  const history = defineTool({
+    name: "space_history",
+    label: "方向的历史",
+    description:
+      "查看方向的时间维度：每个方向从什么时候开始、状态标签怎么变过、最近 8 周每周的投入量（依据的白板合计）、方向下设了日期的节点（计划、截止），以及最近几次整理时方向的变化（新出现、合并、分化、删除）。判断升温 / 冷却、复盘精力分布时用。",
+    parameters: Type.Object({}),
+    activity: () => ({ label: "查看方向的历史" }),
+    execute: async () => {
+      const t = space.timeline();
+      return result(t ? historyText(t) : "（没有数据）");
+    },
+  });
+
+  return [boards, read, history];
 }
 
 const DIRECTION_RULES = `方向白板的写法：
@@ -133,6 +149,8 @@ const DIRECTION_RULES = `方向白板的写法：
 - 方向用标签标出状态，只用这几个：萌芽（刚冒出来的单点）、升温（最近明显活跃）、持续（稳定推进）、冷却（一段时间没有动静）、临时（一次性的、和主线无关，如测试、生活杂事）。
 - 方向是一棵会生长的树：归不进现有方向的新白板或新想法，先作为一个小的新根（萌芽）；用户也会从别的白板把一个想法「加到方向白板」，它带着萌芽标签作为新根出现，正文里链接着来源；长大了就展开分支；后来发现属于某个方向，就用 canvas_move_node 挂过去；两个方向合流时合并，一个方向分化时拆开。方向之间的关系（支撑、延伸、冲突、取代）用 canvas_link 连线。
 - 方向多了（大约 6 个以上）用 canvas_group 按大类分组（如不同的工作线、学习、生活）。
+- 时间：「下一步」「计划」这类往前看的节点，能看出时间的（用户提过的截止日期、白板里写的计划时间）用 due 写上日期（YYYY-MM-DD）；做完了打上「完成」标签。不要凭空编日期。
+- 白板顶部的「方向时间轴」组件是程序维护的视图（按整理日志和白板的修改记录画出每个方向随时间的投入和状态变化），不要修改、移动或删除它。
 - 带「复盘」标签的主题是 /review 写的复盘记录，不是方向：整理时不要修改、移动或删除它们。`;
 
 /** 方向白板上的 AI（主对话和后台任务）额外的 system prompt */
@@ -141,17 +159,18 @@ export const overviewPrompt = (space: SpaceReader) => `
 [方向白板]
 这块白板是空间「${space.name()}」的方向白板。${space.description() ? `\n用户对这个空间的说明：${space.description()}\n按这个说明判断什么是主线、什么是临时的旁支。` : ""}
 ${DIRECTION_RULES}
-- 用 space_boards 看空间里每块白板的概况和活跃度，用 space_board_read 读某块白板的结构和修改记录。其他白板只能读、不能改，改动只发生在这块方向白板上。
+- 用 space_boards 看空间里每块白板的概况和活跃度，用 space_board_read 读某块白板的结构和修改记录，用 space_history 看方向随时间的变化（投入走势、状态变化、日期）。其他白板只能读、不能改，改动只发生在这块方向白板上。
 - 后台会定期自动整理这块白板（调度板里的「整理方向」任务）；用户也可能在这里和你讨论整体方向、要你调整。`;
 
 /** 整理任务的说明。touched：用户亲手新建或改过的节点 */
-function organizeInstructions(manual: boolean, touched: string[]) {
+function organizeInstructions(manual: boolean, touched: string[], history: string | undefined) {
   const mine = touched.length
     ? `\n- 下面这些节点是用户亲手新建、改过或从白板加进来的，代表用户自己的判断：不要改它们的标题和正文，不要删除；可以把它挂到合适的方向下面、在下面补充分支、调整状态标签。\n${touched.map((t) => `  - ${t}`).join("\n")}`
     : "";
   return `${manual ? "用户要求现在整理一次方向。" : "这是定期的自动整理：用户最近在空间里的白板上有了新的改动。"}
 
 ## 1. 看变化
+- 下面的「方向的历史」是程序统计的：每个方向的起点、状态变化和最近几周的投入量，以及之前几次整理的变化。状态标签要和投入的走势对得上。
 - 用 space_boards 看每块白板的活跃度、上次整理后的改动数，以及新出现的白板。
 - 对上次整理后有改动的白板和新白板，用 space_board_read 读它的结构和修改记录，看清这段时间想了什么、往哪里推进、放弃了什么。没有变化的白板不必再读。
 - 白板索引就是方向白板现在的样子。
@@ -159,11 +178,11 @@ function organizeInstructions(manual: boolean, touched: string[]) {
 ## 2. 更新方向树
 - 方向白板为空时（第一次整理），从所有白板整理出初始的方向树。
 - 否则在现有结构上增量调整：改摘要、补分支、换标签、调整层级和连线。不要推倒重建，已有的方向原地修改，这样用户能看出方向是怎么演变的。
-- 按这段时间的活跃度更新状态标签：最近改动多的标升温，长时间没有动静的标冷却。冷却的方向保留，不要删除；只有依据的白板都不在了、方向也没有意义了才删除。
+- 按投入的走势更新状态标签：最近几周明显变多的标升温，稳定有投入的标持续，连续几周没有投入的标冷却；只有一两次投入的新方向是萌芽。冷却的方向保留，不要删除；只有依据的白板都不在了、方向也没有意义了才删除。
 - 链接到已经不在空间里的白板（space_boards 里没有）的，去掉或更新链接。${mine}
 
 ## 3. 收尾
-最终回答只写两三句话（不超过 120 字，不要列表和标题），说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）；它会显示在方向白板顶部。`;
+最终回答只写两三句话（不超过 120 字，不要列表和标题），说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）；它会显示在方向白板顶部。${history ? `\n\n${history}` : ""}`;
 }
 
 /** 多久检查一次 */
@@ -243,9 +262,12 @@ export class OverviewScheduler {
         .map((n) => `[${n!.id}]「${n!.title || firstLine(n!.md, 16) || "未命名"}」`);
       // 整理前的样子记成一个版本，事后可以对比这次改了什么
       const before = ws.versions.commit("整理方向前", ws.main.messages);
-      const task: Task = await ws.runTask("整理方向", organizeInstructions(manual, touched));
+      const t = this.boards.timeline(id);
+      const task: Task = await ws.runTask(ORGANIZE_TASK, organizeInstructions(manual, touched, t && historyText(t)));
       // 任务结束（含出错、被用户中止）才记下这次尝试；服务中途重启的不算，下次启动会接着整理
       const now = Date.now();
+      // 记进整理日志：和整理前比，方向上有什么变化
+      if (task.status === "done") this.boards.organizeLog(id)?.record(now, before.board, ws.store.board, task.summary || undefined);
       this.boards.updateSpace(
         id,
         task.status === "done"
