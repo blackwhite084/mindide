@@ -383,7 +383,7 @@ export interface VersionMeta {
 }
 
 export type NodePatch = Partial<
-  Pick<BoardNode, "title" | "summary" | "md" | "x" | "y" | "pinned" | "open" | "fold" | "parentId" | "tags" | "col" | "ordered" | "seq" | "locked">
+  Pick<BoardNode, "title" | "summary" | "md" | "x" | "y" | "pinned" | "open" | "fold" | "parentId" | "tags" | "col" | "ordered" | "seq" | "locked" | "due">
 > & {
   /** auto：清除设置，跟随父级 */
   side?: NodeSide | "auto";
@@ -474,7 +474,7 @@ export type ClientMsg =
       name: string;
       parentId?: string | null;
       nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> &
-        Partial<Pick<BoardNode, "subboard" | "scope" | "widget">>)[];
+        Partial<Pick<BoardNode, "subboard" | "scope" | "widget" | "due">>)[];
       edges: Pick<BoardEdge, "source" | "target" | "dir" | "label" | "reverseLabel">[];
     }
   | { type: "version:checkout"; id: string }

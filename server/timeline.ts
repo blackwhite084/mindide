@@ -3,6 +3,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { firstLine } from "./store.ts";
+import { dayKey, isDone } from "./due.ts";
 import type { Board, BoardNode, Change } from "./types.ts";
 
 /** 方向白板正文里指向其他白板的链接：[白板名](#board=id)，或指向其中的节点 [标题](#board=id/节点id) */
@@ -68,11 +69,6 @@ export interface SpaceTimeline {
   /** 修改记录从什么时候开始有：更早的投入量统计不到 */
   recordsSince?: number;
 }
-
-export const dayKey = (t: number) => {
-  const d = new Date(t);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
 
 const nodeTitle = (n: Pick<BoardNode, "title" | "md">) => n.title || firstLine(n.md, 16) || "未命名";
 
@@ -243,15 +239,12 @@ function dueItems(board: Board): Map<string, DueItem[]> {
     if (!n.due || n.draft) continue;
     const root = roots.get(n.id)!;
     const list = out.get(root) ?? [];
-    list.push({ id: n.id, title: nodeTitle(n), due: n.due, done: !!n.tags?.some((t) => DONE_TAGS.has(t)) });
+    list.push({ id: n.id, title: nodeTitle(n), due: n.due, done: isDone(n) });
     out.set(root, list);
   }
   for (const list of out.values()) list.sort((a, b) => a.due.localeCompare(b.due));
   return out;
 }
-
-/** 表示已经做完的标签 */
-export const DONE_TAGS = new Set(["done", "完成", "已完成"]);
 
 export interface TimelineInput {
   board: Board;

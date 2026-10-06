@@ -29,6 +29,7 @@ import { RelationEdge } from "./RelationEdge.tsx";
 import { RelationForm } from "./RelationForm.tsx";
 import { ui, type MenuItem } from "./ui.ts";
 import { TagBar, TagForm } from "./Tags.tsx";
+import { DueForm } from "./DueForm.tsx";
 import { WidgetInsertForm } from "./WidgetInsertForm.tsx";
 
 const nodeTypes = { md: MdNode, group: GroupNode, wall: WallNode };
@@ -583,6 +584,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
               ]
             : []),
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={selected} /> }) },
+          { label: "日期…", hint: "计划 / 截止", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <DueForm ids={selected} /> }) },
           ...(() => {
             const lock = !selected.every((sid) => state.nodes.get(sid)?.locked);
             return [
@@ -623,6 +625,7 @@ export function Canvas({ state, follow, detail, onSelectionChange }: Props) {
             ? [{ label: "转为自定义组件", hint: "可改代码，失去模板权限", onClick: () => client.send({ type: "widget:eject", id }) }]
             : []),
           { label: "标签…", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <TagForm ids={[id]} /> }) },
+          { label: n.due ? `日期 ${n.due}…` : "日期…", hint: "计划 / 截止", onClick: () => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <DueForm ids={[id]} /> }) },
           n.locked
             ? { label: "解除锁定", onClick: () => client.patchNode(id, { locked: false }) }
             : { label: "🔒 锁定", hint: "AI 不能改它和子孙", onClick: () => client.patchNode(id, { locked: true }) },

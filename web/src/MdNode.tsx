@@ -10,6 +10,8 @@ import { ui } from "./ui.ts";
 import { WidgetFrame } from "./WidgetFrame.tsx";
 import { hasBody, isTemplate } from "../../server/widget.ts";
 import { tagColor } from "./Tags.tsx";
+import { DueForm } from "./DueForm.tsx";
+import { dueState, dueText } from "../../server/due.ts";
 
 export type MdFlowNode = Node<
   {
@@ -439,9 +441,18 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
           <span className="sub-go">进入 →</span>
         </button>
       )}
-      {!editing && !!node.tags?.length && (
+      {!editing && (!!node.tags?.length || !!node.due) && (
         <div className="tag-chips nodrag">
-          {node.tags.map((t) => (
+          {node.due && (
+            <button
+              className={`due-chip ${dueState(node)}`}
+              title={`日期 ${node.due} · ${dueText(node.due)}（点击修改）`}
+              onClick={(e) => ui.openMenu({ x: e.clientX, y: e.clientY, items: [], form: <DueForm ids={[node.id]} /> })}
+            >
+              ◷ {node.due.slice(5).replace(/^0/, "").replace("-0", "-")}
+            </button>
+          )}
+          {(node.tags ?? []).map((t) => (
             <button
               key={t}
               className={`tag-chip ${client.state.tagFilter === t ? "on" : ""}`}

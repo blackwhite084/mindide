@@ -799,6 +799,11 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 .tag-chip { font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 9px; cursor: pointer; color: var(--tc); background: color-mix(in srgb, var(--tc) 14%, transparent); border: 1px solid color-mix(in srgb, var(--tc) 35%, transparent); }
 .tag-chip.on { background: color-mix(in srgb, var(--tc) 35%, transparent); }
 .tag-chip.dim { opacity: 0.7; }
+.due-chip { --dc: var(--muted); font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: 9px; cursor: pointer; color: var(--dc); background: color-mix(in srgb, var(--dc) 12%, transparent); border: 1px solid color-mix(in srgb, var(--dc) 35%, transparent); font-variant-numeric: tabular-nums; }
+.due-chip.soon { --dc: #e0af68; }
+.due-chip.late { --dc: #f7768e; }
+.due-chip.done { --dc: #9ece6a; text-decoration: line-through; }
+.due-form input[type="date"] { color-scheme: dark; }
 .tag-count { opacity: 0.6; }
 .tag-bar { display: flex; flex-wrap: wrap; gap: 4px; max-width: 60vw; align-items: center; }
 

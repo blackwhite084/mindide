@@ -14,6 +14,7 @@ const FIELD_NAMES: Record<string, string> = {
   ordered: "有序",
   seq: "次序",
   tags: "标签",
+  due: "日期",
   ref: "模板",
   props: "参数",
   source: "起点",

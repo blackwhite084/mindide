@@ -3,7 +3,7 @@ import type { BoardEdge, BoardNode } from "../../server/types.ts";
 /** 导入导出用的精简结构（不含对话、布局状态） */
 export interface Fragment {
   nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> &
-    Partial<Pick<BoardNode, "subboard" | "scope" | "widget">>)[];
+    Partial<Pick<BoardNode, "subboard" | "scope" | "widget" | "due">>)[];
   edges: Pick<BoardEdge, "source" | "target" | "dir" | "label" | "reverseLabel">[];
 }
 
@@ -61,7 +61,7 @@ export function toJSON(nodes: BoardNode[], edges: BoardEdge[]): string {
     format: "mindide",
     version: 1,
     exportedAt: new Date().toISOString(),
-    nodes: nodes.map(({ id, title, summary, md, parentId, kind, tags, side, subboard, scope, widget }) => ({
+    nodes: nodes.map(({ id, title, summary, md, parentId, kind, tags, side, subboard, scope, widget, due }) => ({
       id,
       title,
       summary,
@@ -70,6 +70,7 @@ export function toJSON(nodes: BoardNode[], edges: BoardEdge[]): string {
       kind,
       ...(tags?.length ? { tags } : {}),
       ...(side ? { side } : {}),
+      ...(due ? { due } : {}),
       ...(subboard ? { subboard } : {}),
       ...(scope ? { scope } : {}),
       ...(widget ? { widget } : {}),
@@ -192,6 +193,7 @@ export function fromJSON(text: string): Fragment {
         kind: n.kind === "task" || n.kind === "widget" ? n.kind : "note",
         ...(Array.isArray(n.tags) && n.tags.length ? { tags: n.tags.map(String) } : {}),
         ...(n.side === "left" || n.side === "right" || n.side === "bottom" ? { side: n.side } : {}),
+        ...(typeof n.due === "string" ? { due: n.due } : {}),
         ...(n.subboard ? { subboard: true } : {}),
         ...(typeof n.scope === "string" && !n.parentId ? { scope: n.scope } : {}),
         ...(n.kind === "widget" && n.widget ? { widget: n.widget } : {}),

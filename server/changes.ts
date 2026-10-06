@@ -37,6 +37,7 @@ const nodeFields = (n: BoardNode) =>
     ordered: n.ordered,
     seq: n.seq,
     tags: n.tags?.length ? n.tags : undefined,
+    due: n.due,
     ref: n.widget?.ref,
     props: n.widget?.props,
   });

@@ -171,6 +171,7 @@ export class BoardStore {
       node.tags = normalizeTags(node.tags);
       if (!node.tags.length) delete node.tags;
     }
+    if (!(node.due = normalizeDue(node.due))) delete node.due;
     if (node.parentId && !this.get(node.parentId)) node.parentId = null;
     if (node.parentId || (node.groupId && !this.getGroup(node.groupId))) delete node.groupId;
     this.fixScope(node);
@@ -195,6 +196,7 @@ export class BoardStore {
       }
     }
     if (patch.tags) patch.tags = normalizeTags(patch.tags);
+    if ("due" in patch) patch.due = normalizeDue(patch.due);
     const groupBefore = this.groupOf(id);
     const scopeBefore = this.scopeOf(id);
     // 主题从树上断开时留在原来的分组和白板；挂到别的节点下则跟随新的主题
@@ -220,6 +222,7 @@ export class BoardStore {
       });
     }
     if (node.tags && !node.tags.length) delete node.tags;
+    if (!node.due) delete node.due;
     if (!node.subboard) delete node.subboard;
     if (!node.locked) delete node.locked;
     if (node.parentId || !node.groupId || !this.getGroup(node.groupId)) delete node.groupId;
@@ -540,7 +543,7 @@ export class BoardStore {
   /** 导入一组节点和关系；merge 时重新分配 id，避免和现有节点冲突 */
   importNodes(
     mode: "replace" | "merge",
-    nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> & Partial<Pick<BoardNode, "subboard" | "scope" | "widget">>)[],
+    nodes: (Pick<BoardNode, "id" | "title" | "summary" | "md" | "parentId" | "kind" | "tags" | "side"> & Partial<Pick<BoardNode, "subboard" | "scope" | "widget" | "due">>)[],
     edges: Pick<BoardEdge, "source" | "target" | "dir" | "label" | "reverseLabel">[],
     parentId: string | null = null,
   ) {
@@ -555,6 +558,7 @@ export class BoardStore {
       md: n.md ?? "",
       ...(isSide(n.side) ? { side: n.side } : {}),
       ...(Array.isArray(n.tags) && normalizeTags(n.tags).length ? { tags: normalizeTags(n.tags) } : {}),
+      ...(normalizeDue(n.due) ? { due: normalizeDue(n.due) } : {}),
       ...(n.subboard ? { subboard: true } : {}),
       ...(n.kind === "widget" ? stripUndefined({ widget: cleanWidget(n.widget) }) : {}),
       // 子白板里的主题保持在子白板里；其余顶层节点按导入方式挂载
@@ -809,6 +813,17 @@ const byOrder = (a: BoardNode, b: BoardNode) => (a.seq ?? Infinity) - (b.seq ?? 
 
 const isSide = (s: unknown): s is "left" | "right" | "bottom" => s === "left" || s === "right" || s === "bottom";
 
+/** 节点日期：只认 YYYY-MM-DD（也接受 2026-1-5、2026/1/5 这类写法），不合法的当作没有 */
+export function normalizeDue(due: unknown): string | undefined {
+  if (typeof due !== "string") return;
+  const m = due.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+  if (!m) return;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(y, mo - 1, d);
+  if (date.getMonth() !== mo - 1 || date.getDate() !== d) return;
+  return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
 export function normalizeTags(tags: readonly string[]): string[] {
   const out: string[] = [];
   for (const raw of tags) {
@@ -819,7 +834,7 @@ export function normalizeTags(tags: readonly string[]): string[] {
 }
 
 const SIDE_TEXT = { left: "{左}", right: "{右}", bottom: "{下}" };
-const tagText = (n: BoardNode) => (n.locked ? " {🔒锁定}" : "") + (n.ordered ? " {子节点有序}" : "") + (n.parentId && n.side ? ` ${SIDE_TEXT[n.side]}` : "") + (n.tags?.length ? " " + n.tags.map((t) => `#${t}`).join(" ") : "");
+const tagText = (n: BoardNode) => (n.locked ? " {🔒锁定}" : "") + (n.ordered ? " {子节点有序}" : "") + (n.due ? ` {日期 ${n.due}}` : "") + (n.parentId && n.side ? ` ${SIDE_TEXT[n.side]}` : "") + (n.tags?.length ? " " + n.tags.map((t) => `#${t}`).join(" ") : "");
 
 function stripUndefined<T extends object>(o: T): T {
   return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;

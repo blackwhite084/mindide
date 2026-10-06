@@ -1,6 +1,6 @@
 import { Type, type TSchema } from "typebox";
 import { defineTool, type ToolArgs, type ToolDef } from "./activity.ts";
-import { firstLine, type BoardStore } from "./store.ts";
+import { firstLine, normalizeDue, type BoardStore } from "./store.ts";
 import { cleanState, isTemplate, WIDGET_GUIDE, widgetStateText } from "./widget.ts";
 import { findSkill, listSkills, resolveTemplate, skillBlock } from "./skills.ts";
 import { resolveProps } from "./widgetTemplates.ts";
@@ -55,6 +55,8 @@ const SIDE_DESC =
   "放在父节点的哪一边：left 左边、right 右边、bottom 下边（在父节点正下方，适合补充说明、结论或总结）；" +
   "省略时跟随父节点的展开方向（默认向右）。子树会沿这个方向继续展开。适合把正反两面、对立方案分在左右两边。";
 
+const DUE_DESC =
+  "日期 YYYY-MM-DD：计划什么时候做、截止日期、预计的里程碑。只写用户说过或材料里有的日期，不要凭空编；做完了打上「完成」标签。";
 const ORDERED_DESC =
   "这个节点的子节点是否有先后顺序：true 有序（步骤、流程、排名、时间线、分阶段——顺序本身是信息，会显示序号并保持次序）；" +
   "false 无序（分类、候选项、要点罗列、标签——会铺成多列卡片墙）。默认无序，只有确有先后关系时才设 true。有序时按创建顺序依次新建子节点即可，不要在标题里自己写序号。";
@@ -272,18 +274,20 @@ export function createCanvasTools(ctx: ToolContext) {
       tags: Type.Optional(Type.Array(Type.String(), { description: TAGS_DESC })),
       side: Type.Optional(Type.Union([Type.Literal("left"), Type.Literal("right"), Type.Literal("bottom")], { description: SIDE_DESC })),
       ordered: Type.Optional(Type.Boolean({ description: ORDERED_DESC })),
+      due: Type.Optional(Type.String({ description: DUE_DESC })),
     }),
     // 流式生成时标题可能还没写出来
     activity: ({ title }) => ({ label: title ? `新建「${title}」` : "新建节点…" }),
     writes: ({ parentId }) => [createWrite(ctx, parentOf(ctx, parentId))],
-    execute: async (toolCallId, { title, summary, md, parentId, tags, side, ordered }) => {
+    execute: async (toolCallId, { title, summary, md, parentId, tags, side, ordered, due }) => {
       const parent = parentOf(ctx, parentId);
+      if (due && !normalizeDue(due)) throw new Error(`日期要写成 YYYY-MM-DD：${due}`);
       const draftId = ctx.claimDraft?.(toolCallId);
       if (draftId) {
-        ctx.store.updateNode(draftId, { title, summary, md, parentId: parent, draft: false, ...(tags ? { tags } : {}), ...(side ? { side } : {}), ...(ordered ? { ordered } : {}) });
+        ctx.store.updateNode(draftId, { title, summary, md, parentId: parent, draft: false, ...(tags ? { tags } : {}), ...(side ? { side } : {}), ...(ordered ? { ordered } : {}), ...(due ? { due } : {}) });
         return result(`已创建节点 ${draftId}`, draftId);
       }
-      const node = ctx.store.createNode({ title, summary, md, parentId: parent, ...topicPlace(ctx, parent), tags, side, ordered: ordered || undefined }, true);
+      const node = ctx.store.createNode({ title, summary, md, parentId: parent, ...topicPlace(ctx, parent), tags, side, ordered: ordered || undefined, due }, true);
       return result(`已创建节点 ${node.id}`, node.id);
     },
   });
@@ -376,6 +380,7 @@ export function createCanvasTools(ctx: ToolContext) {
         }),
       ),
       ordered: Type.Optional(Type.Boolean({ description: ORDERED_DESC })),
+      due: Type.Optional(Type.String({ description: DUE_DESC + " 传空字符串清除。" })),
       props: Type.Optional(
         Type.Record(Type.String(), Type.Unknown(), {
           description: "只对带 props 的组件：浅合并进组件参数（值为 null 删除，模板组件恢复默认），模板组件按模板的 props schema 传",
@@ -397,8 +402,9 @@ export function createCanvasTools(ctx: ToolContext) {
     }),
     activity: ({ id }, name) => ({ label: `修改 ${name(id)}`, nodeId: id }),
     writes: ({ id }) => [{ op: "touch", id: must(ctx, id).id }],
-    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, props, state, eject }) => {
+    execute: async (_id, { id, edits, md, title, summary, addTags, removeTags, side, ordered, due, props, state, eject }) => {
       const node = must(ctx, id);
+      if (due && !normalizeDue(due)) throw new Error(`日期要写成 YYYY-MM-DD：${due}`);
       if (state && node.kind !== "widget") throw new Error(`节点 ${node.id} 不是组件，没有 state`);
       const template = isTemplate(node);
       if (eject && !template) throw new Error(`节点 ${node.id} 不是模板组件，不需要 eject`);
@@ -424,6 +430,7 @@ export function createCanvasTools(ctx: ToolContext) {
       if (nextProps) ctx.store.setWidget(node.id, { props: nextProps });
       if (state) ctx.store.setWidget(node.id, { stateMerge: state });
       if (ordered !== undefined && ordered !== !!node.ordered) ctx.store.updateNode(node.id, { ordered });
+      if (due !== undefined && (normalizeDue(due) ?? "") !== (node.due ?? "")) ctx.store.updateNode(node.id, { due });
       if (side) ctx.store.updateNode(node.id, { side, ...(node.pinned ? { pinned: false } : {}) });
       if (addTags?.length || removeTags?.length) ctx.store.addRemoveTags(node.id, addTags, removeTags);
       let next = md ?? node.md;
