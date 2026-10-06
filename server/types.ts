@@ -146,6 +146,8 @@ export interface WidgetTemplateInfo {
   permissions: WidgetPermission[];
   /** 技能面板里预览用的样例数据 */
   preview?: WidgetPreview;
+  /** 展开时卡片的宽度（px） */
+  width?: number;
 }
 
 /** 模板清单里的预览样例：组件的子节点和状态 */

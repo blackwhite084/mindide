@@ -103,7 +103,7 @@ app.get("/api/commands", async () => ({ customDir: CUSTOM_COMMANDS, commands: co
 
 /** 所有组件模板（前端插入表单用，不含代码） */
 app.get("/api/widgets", async () =>
-  allTemplates().map(({ ref, title, description, props, permissions }): WidgetTemplateInfo => ({ ref, title, description, props, permissions })),
+  allTemplates().map(({ ref, title, description, props, permissions, width }): WidgetTemplateInfo => ({ ref, title, description, props, permissions, ...(width ? { width } : {}) })),
 );
 
 /** 组件模板的代码（前端运行模板组件时取） */

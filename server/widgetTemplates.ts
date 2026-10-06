@@ -17,6 +17,8 @@ export interface WidgetTemplate {
   preview?: WidgetPreview;
   /** 插入时折叠子树：组件自己就是子节点的视图（例如看板），不用在树上再铺一遍 */
   fold: boolean;
+  /** 展开时卡片的宽度（px）；没写时用默认宽度 */
+  width?: number;
   code: string;
 }
 
@@ -42,6 +44,7 @@ export function readTemplates(skill: string, dir: string): WidgetTemplate[] {
         permissions: (Array.isArray(m.permissions) ? m.permissions : []).filter((p: string): p is WidgetPermission => p in PERMISSIONS),
         ...(m.preview && typeof m.preview === "object" ? { preview: m.preview } : {}),
         fold: m.fold === true,
+        ...(typeof m.width === "number" ? { width: Math.max(320, Math.min(1600, Math.round(m.width))) } : {}),
         code: readFileSync(html, "utf8"),
       });
     } catch {

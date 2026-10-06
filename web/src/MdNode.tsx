@@ -11,6 +11,7 @@ import { WidgetFrame } from "./WidgetFrame.tsx";
 import { hasBody, isTemplate } from "../../server/widget.ts";
 import { tagColor } from "./Tags.tsx";
 import { DueForm } from "./DueForm.tsx";
+import { useTemplateWidth } from "./templates.ts";
 import { dueState, dueText } from "../../server/due.ts";
 
 export type MdFlowNode = Node<
@@ -136,6 +137,8 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
   const [showCompare, setShowCompare] = useState(false);
   const [runKey, setRunKey] = useState(0);
   const widget = node.kind === "widget";
+  // 模板可以声明自己展开时的宽度（例如方向时间轴要横向铺开）
+  const wideWidth = useTemplateWidth(widget ? node.widget?.ref : undefined);
   useEffect(() => {
     if (!diff) setShowCompare(false);
   }, [diff]);
@@ -305,7 +308,7 @@ function MdNodeInner({ data, selected }: NodeProps<MdFlowNode>) {
       ]
         .filter(Boolean)
         .join(" ")}
-      style={{ "--c": color } as React.CSSProperties}
+      style={{ "--c": color, ...(wideWidth ? { "--ww": `${wideWidth}px` } : {}) } as React.CSSProperties}
     >
       <Handle id="tl" type="target" position={Position.Left} />
       <Handle id="tr" type="target" position={Position.Right} isConnectable={false} className="handle-aux" />

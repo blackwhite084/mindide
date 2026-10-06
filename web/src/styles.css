@@ -138,7 +138,7 @@ button.ghost:hover { color: var(--text); background: var(--node-2); }
 
 /* 组件节点：展开时加宽，高度跟随内容（iframe 自己上报） */
 .mdnode.k-widget { border-color: color-mix(in srgb, #7dcfff 35%, var(--line)); }
-.mdnode.k-widget.open { width: 520px; }
+.mdnode.k-widget.open { width: var(--ww, 520px); }
 .mdnode.k-widget.open .mdnode-body { max-height: none; overflow: visible; }
 .mdnode-head .kind.widget { color: #7dcfff; background: rgba(125, 207, 255, 0.12); }
 .widget { position: relative; margin-top: 6px; }
