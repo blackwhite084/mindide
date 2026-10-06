@@ -212,7 +212,8 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
       indent,
       onClick: () => b.id !== state.board && client.send({ type: "boards:switch", id: b.id }),
     });
-    const groups = byDirection(inSpace.filter((b) => !b.kind));
+    const boards = inSpace.filter((b) => !b.kind);
+    const groups = byDirection(boards);
     menu.items([
       { title: space ? `「${space.name}」的白板` : "白板" },
       ...(overview ? [item(overview, `◆ ${overview.name}`, organizedHint(space)), { sep: true as const }] : []),
@@ -265,19 +266,33 @@ export function BoardSwitcher({ state }: { state: ClientState }) {
                   },
                 ]
               : []),
+          ]
+        : []),
+      // 在方向白板上也能删，不用先切过去；方向白板本身不在列表里
+      ...(boards.length
+        ? [
             {
-              label: "删除当前白板",
+              label: "删除白板…",
               danger: true,
               onClick: () =>
-                menu.form(
-                  <TextForm
-                    title={`删除「${current.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
-                    confirm="删除"
-                    danger
-                    withInput={false}
-                    onSubmit={() => client.send({ type: "boards:delete", id: current.id })}
-                  />,
-                ),
+                menu.items([
+                  { title: "删除哪块白板？" },
+                  ...boards.map((b) => ({
+                    label: b.name,
+                    hint: `${b.nodeCount} 节点 · ${ago(b.updatedAt)}`,
+                    active: b.id === state.board,
+                    onClick: () =>
+                      menu.form(
+                        <TextForm
+                          title={`删除「${b.name}」？内容和版本历史都会删除，无法恢复（可先在「文件」里导出）。`}
+                          confirm="删除"
+                          danger
+                          withInput={false}
+                          onSubmit={() => client.send({ type: "boards:delete", id: b.id })}
+                        />,
+                      ),
+                  })),
+                ]),
             },
           ]
         : []),
