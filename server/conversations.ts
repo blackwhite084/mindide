@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { nanoid } from "nanoid";
 import { firstLine } from "./store.ts";
 import type { ChatEntry, ConversationMeta } from "./types.ts";
+import type { Ask } from "./story.ts";
 
 interface Conversation {
   id: string;
@@ -30,6 +31,11 @@ export class ConversationStore {
       this.list = data.list ?? [];
       this.current = data.current ?? null;
     }
+  }
+
+  /** 所有对话的记录（当前对话的最新内容在 board.chat 里，可以用 extra 补上） */
+  chats(): ChatEntry[][] {
+    return this.list.map((c) => c.chat);
   }
 
   get(id: string) {
@@ -107,6 +113,22 @@ export class ConversationStore {
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileSync(this.file, JSON.stringify({ current: this.current, list: this.list }));
   }
+}
+
+/** 对话记录里用户的提问，带上 AI 回答的开头；按时间排，同一条只算一次 */
+export function asksOf(chats: ChatEntry[][]): Ask[] {
+  const seen = new Set<string>();
+  const out: Ask[] = [];
+  for (const chat of chats) {
+    chat.forEach((e, i) => {
+      if (e.role !== "user" || seen.has(e.id) || !e.text.trim()) return;
+      seen.add(e.id);
+      const reply = chat.slice(i + 1).find((x) => x.role === "ai")?.text;
+      const brief = reply ? firstLine(reply.replace(/^[^\n]*?(I'll|I've|Let me)[^\n]*\n+/, ""), 80) : "";
+      out.push({ at: e.at, text: e.text.trim(), ...(brief ? { reply: brief } : {}) });
+    });
+  }
+  return out.sort((a, b) => a.at - b.at);
 }
 
 export function titleOf(chat: ChatEntry[]) {

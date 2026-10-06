@@ -4,8 +4,10 @@ import { nanoid } from "nanoid";
 import { DATA_DIR } from "./paths.ts";
 import { BoardStore, firstLine } from "./store.ts";
 import { lastSeqOf, readChanges } from "./changes.ts";
-import type { SpaceBoard, SpaceReader } from "./overview.ts";
-import { BOARD_LINK, buildTimeline, OrganizeLog, REVIEW_TAG, STATUS_TAGS, type SpaceTimeline } from "./timeline.ts";
+import { storyContext, type SpaceBoard, type SpaceReader } from "./overview.ts";
+import { StoryStore } from "./story.ts";
+import { asksOf } from "./conversations.ts";
+import { BOARD_LINK, buildTimeline, directionsOf, OrganizeLog, REVIEW_TAG, STATUS_TAGS, type SpaceTimeline } from "./timeline.ts";
 import type { Board, BoardMeta, SpaceMeta } from "./types.ts";
 import { Workspace } from "./workspace.ts";
 
@@ -369,6 +371,12 @@ export class BoardManager {
       changes: (id) => (inSpace(id) ? (this.loaded.get(id)?.changes.all() ?? readChanges(join(this.dir(id), "changes.jsonl"))) : []),
       seen: () => this.spaceRecord(space)?.seen ?? {},
       timeline: () => this.timeline(space),
+      asks: (id) => (inSpace(id) ? this.asks(id) : []),
+      story: () => this.storyStore(space)!,
+      directions: () => {
+        const board = this.overviewBoard(space);
+        return board ? directionsOf(board).map(({ id, title }) => ({ id, title })) : [];
+      },
     };
   }
 
@@ -391,6 +399,37 @@ export class BoardManager {
     return log;
   }
 
+  private stories = new Map<string, StoryStore>();
+
+  /** 空间的故事 */
+  storyStore(space: string): StoryStore | undefined {
+    const s = this.spaceRecord(space);
+    if (!s) return;
+    let story = this.stories.get(s.overview);
+    if (!story) {
+      story = new StoryStore(this.dir(s.overview));
+      this.stories.set(s.overview, story);
+    }
+    return story;
+  }
+
+  storyContext(space: string) {
+    return this.spaceRecord(space) ? storyContext(this.reader(space)) : undefined;
+  }
+
+  /** 一块白板上用户的提问：已加载的白板带上当前对话里还没同步的 */
+  asks(id: string) {
+    const ws = this.loaded.get(id);
+    if (ws) return asksOf([...ws.conversations.chats(), ws.store.board.chat]);
+    const file = join(this.dir(id), "conversations.json");
+    if (!existsSync(file)) return [];
+    try {
+      return asksOf((JSON.parse(readFileSync(file, "utf8")).list ?? []).map((c: { chat?: [] }) => c.chat ?? []));
+    } catch {
+      return [];
+    }
+  }
+
   /** 方向白板现在的内容：已加载的用内存里的，没加载的从文件读 */
   private overviewBoard(space: string): Board | undefined {
     const s = this.spaceRecord(space);
@@ -403,8 +442,10 @@ export class BoardManager {
     const log = this.organizeLog(space);
     if (!board || !log) return;
     const reader = this.reader(space);
+    const story = this.storyStore(space)!.story;
     return buildTimeline({
       board,
+      story,
       log: log.entries,
       boards: this.spaceBoards(space).map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt, updatedAt })),
       changes: (id) => reader.changes(id),

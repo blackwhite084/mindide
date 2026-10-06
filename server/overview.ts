@@ -6,6 +6,7 @@ import { asActor, changeText } from "./changes.ts";
 import { firstLine, type BoardStore } from "./store.ts";
 import type { BoardManager } from "./boards.ts";
 import { historyText, isDirection, ORGANIZE_TASK, type SpaceTimeline } from "./timeline.ts";
+import { createStoryTools, STORY_RULES, storyText, type Ask, type StoryStore } from "./story.ts";
 import type { Change, Task } from "./types.ts";
 import type { Workspace } from "./workspace.ts";
 
@@ -32,6 +33,12 @@ export interface SpaceReader {
   seen(): Record<string, number>;
   /** 方向的历史：整理日志、每块白板每天的投入量、日期 */
   timeline(): SpaceTimeline | undefined;
+  /** 一块白板上用户的提问 */
+  asks(id: string): Ask[];
+  /** 方向的故事 */
+  story(): StoryStore;
+  /** 方向白板上现在的方向 */
+  directions(): { id: string; title: string }[];
 }
 
 const DAY = 86_400_000;
@@ -139,8 +146,16 @@ export function createSpaceTools(space: SpaceReader) {
     },
   });
 
-  return [boards, read, history];
+  return [boards, read, history, ...createStoryTools(storyContext(space))];
 }
+
+export const storyContext = (space: SpaceReader) => ({
+  story: space.story(),
+  // 按创建的先后读，才是故事的顺序
+  boards: () => [...space.boards()].sort((a, b) => a.createdAt - b.createdAt).map(({ id, name }) => ({ id, name })),
+  asks: (id: string) => space.asks(id),
+  directions: () => space.directions(),
+});
 
 const DIRECTION_RULES = `方向白板的写法：
 - 不重复某一块白板的内容，而是从空间里所有白板的整体来看：用户在往哪些方向思考，这些方向之间是什么关系，哪些在升温、哪些在冷却。
@@ -160,11 +175,14 @@ export const overviewPrompt = (space: SpaceReader) => `
 [方向白板]
 这块白板是空间「${space.name()}」的方向白板。${space.description() ? `\n用户对这个空间的说明：${space.description()}\n按这个说明判断什么是主线、什么是临时的旁支。` : ""}
 ${DIRECTION_RULES}
+
+${STORY_RULES}
+
 - 用 space_boards 看空间里每块白板的概况和活跃度，用 space_board_read 读某块白板的结构和修改记录，用 space_history 看方向随时间的变化（投入走势、状态变化、日期）。其他白板只能读、不能改，改动只发生在这块方向白板上。
 - 后台会定期自动整理这块白板（调度板里的「整理方向」任务）；用户也可能在这里和你讨论整体方向、要你调整。`;
 
-/** 整理任务的说明。touched：用户亲手新建或改过的节点 */
-function organizeInstructions(manual: boolean, touched: string[], history: string | undefined) {
+/** 整理任务的说明。touched：用户亲手新建或改过的节点；story：故事现在的样子，undefined 表示还没写过 */
+function organizeInstructions(manual: boolean, touched: string[], history: string | undefined, story: string | undefined) {
   const mine = touched.length
     ? `\n- 下面这些节点是用户亲手新建、改过或从白板加进来的，代表用户自己的判断：不要改它们的标题和正文，不要删除；可以把它挂到合适的方向下面、在下面补充分支、调整状态标签。\n${touched.map((t) => `  - ${t}`).join("\n")}`
     : "";
@@ -182,7 +200,13 @@ function organizeInstructions(manual: boolean, touched: string[], history: strin
 - 按投入的走势更新状态标签：最近几周明显变多的标升温，稳定有投入的标持续，连续几周没有投入的标冷却；只有一两次投入的新方向是萌芽。冷却的方向保留，不要删除；只有依据的白板都不在了、方向也没有意义了才删除。
 - 链接到已经不在空间里的白板（space_boards 里没有）的，去掉或更新链接。${mine}
 
-## 3. 收尾
+## 3. 写故事
+${story === undefined
+    ? "- 这是第一次写故事：先用 space_asks（不带 since）读空间里全部的提问，从头补出这段时间的故事——分出几条线，每条线挑出关键时刻（整个历史里每条线 3~8 个），再写建议。内容多时按白板分批读。"
+    : "- 用 space_asks 读上次之后的新提问，结合上面读到的白板变化：更新线的标题和走向（有新的线就新建，线并了就把方向挪过去），给有动静的线追加 0~2 个关键时刻，整体替换建议。没有新提问也没有实质变化时可以不改。\n- 故事现在的样子：\n" + story}
+- 按上面「方向的故事」的规则写，用 story_update 一次写入；原话对不上会被拒绝，照提示改正后重试。
+
+## 4. 收尾
 最终回答只写两三句话（不超过 120 字，不要列表和标题），说清这次方向上有什么变化（新出现、升温、冷却、合并了什么）；它会显示在方向白板顶部。${history ? `\n\n${history}` : ""}`;
 }
 
@@ -299,11 +323,18 @@ export class OverviewScheduler {
       // 整理前的样子记成一个版本，事后可以对比这次改了什么
       const before = ws.versions.commit("整理方向前", ws.main.messages);
       const t = this.boards.timeline(id);
-      const task: Task = await ws.runTask(ORGANIZE_TASK, organizeInstructions(manual, touched, t && historyText(t)));
+      const story = this.boards.storyStore(id);
+      const started = Date.now();
+      const storyNow = story && story.story.coveredUntil !== undefined ? storyText(this.boards.storyContext(id)!) : undefined;
+      const task: Task = await ws.runTask(ORGANIZE_TASK, organizeInstructions(manual, touched, t && historyText(t), storyNow));
       // 任务结束（含出错、被用户中止）才记下这次尝试；服务中途重启的不算，下次启动会接着整理
       const now = Date.now();
       // 记进整理日志：和整理前比，方向上有什么变化
-      if (task.status === "done") this.boards.organizeLog(id)?.record(now, before.board, ws.store.board, task.summary || undefined);
+      if (task.status === "done") {
+        this.boards.organizeLog(id)?.record(now, before.board, ws.store.board, task.summary || undefined);
+        // 提问读到了整理开始的时候；之后的下次接着读
+        story?.cover(started);
+      }
       this.boards.updateSpace(
         id,
         task.status === "done"

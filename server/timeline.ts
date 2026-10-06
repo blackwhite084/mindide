@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { firstLine } from "./store.ts";
 import { dayKey, isDone } from "./due.ts";
 import type { Board, BoardNode, Change } from "./types.ts";
+import type { Story } from "./story.ts";
 
 /** 方向白板正文里指向其他白板的链接：[白板名](#board=id)，或指向其中的节点 [标题](#board=id/节点id) */
 export const BOARD_LINK = /\(#board=([\w-]+)(?:\/[\w-]+)?\)/g;
@@ -70,6 +71,8 @@ export interface SpaceTimeline {
   /** 方向白板上的分组，按画布上的先后 */
   groups: { id: string; title: string }[];
   organizes: { at: number; note?: string; events: DirectionEvent[] }[];
+  /** 方向的故事：线、关键时刻、建议 */
+  story: Story;
   /** 修改记录从什么时候开始有：更早的投入量统计不到 */
   recordsSince?: number;
 }
@@ -252,12 +255,13 @@ function dueItems(board: Board): Map<string, DueItem[]> {
 
 export interface TimelineInput {
   board: Board;
+  story: Story;
   log: OrganizeEntry[];
   boards: { id: string; name: string; createdAt: number; updatedAt: number }[];
   changes: (id: string) => Change[];
 }
 
-export function buildTimeline({ board, log, boards, changes }: TimelineInput): SpaceTimeline {
+export function buildTimeline({ board, story, log, boards, changes }: TimelineInput): SpaceTimeline {
   const now = Date.now();
   let recordsSince: number | undefined;
   const list = boards.map((b) => {
@@ -295,6 +299,7 @@ export function buildTimeline({ board, log, boards, changes }: TimelineInput): S
     directions,
     groups: [...(board.groups ?? [])].sort((a, b) => a.order - b.order).map((g) => ({ id: g.id, title: g.title || "未命名分组" })),
     organizes: log.map(({ at, note, events }) => ({ at, ...(note ? { note } : {}), events })),
+    story,
     ...(recordsSince !== undefined ? { recordsSince } : {}),
   };
 }
