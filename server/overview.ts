@@ -83,17 +83,23 @@ export function createSpaceTools(space: SpaceReader) {
       const seen = space.seen();
       const list = space.boards();
       if (!list.length) return result(`空间「${space.name()}」里还没有白板`);
-      const lines = list.map((b) => {
+      const fresh: string[] = [];
+      const still: string[] = [];
+      for (const b of list) {
         const changes = space.changes(b.id);
         const count = (days: number) => changes.filter((c) => c.at > now - days * DAY).length;
-        const since = b.id in seen ? `上次整理后 ${changes.filter((c) => c.seq > seen[b.id]).length} 次` : "上次整理后新出现";
+        const n = b.id in seen ? changes.filter((c) => c.seq > seen[b.id]).length : -1;
+        const head = `- [${b.id}]「${b.name}」 ${b.nodeCount} 个节点 · 建于 ${date(b.createdAt)} · 最近改动 ${ago(b.updatedAt, now)} · 近 7 天 ${count(7)} 次 / 近 30 天 ${count(30)} 次`;
+        // 没有变化的只列一行：它们的结论已经在方向树和故事里了
+        if (n === 0) { still.push(head); continue; }
         const store = space.store(b.id);
         const main = store ? topics(store) : "";
-        return (
-          `- [${b.id}]「${b.name}」 ${b.nodeCount} 个节点 · 建于 ${date(b.createdAt)} · 最近改动 ${ago(b.updatedAt, now)} · ` +
-          `近 7 天 ${count(7)} 次 / 近 30 天 ${count(30)} 次 · ${since}${main ? `\n  主题：${main}` : ""}`
-        );
-      });
+        fresh.push(`${head} · ${n < 0 ? "上次整理后新出现" : `上次整理后 ${n} 次`}${main ? `\n  主题：${main}` : ""}`);
+      }
+      const lines = [
+        `【上次整理后有改动或新出现的，共 ${fresh.length} 块】`, ...(fresh.length ? fresh : ["（没有）"]),
+        "", `【上次整理后没有变化的，共 ${still.length} 块：不用再读】`, ...(still.length ? still : ["（没有）"]),
+      ];
       const first = Math.min(...list.flatMap((b) => space.changes(b.id).slice(0, 1).map((c) => c.at)), now);
       const note = `\n\n注意：改动次数只统计有修改记录以来的（最早一条在 ${date(first)}）；更早的白板以「最近改动」时间判断活跃度，不要因为次数是 0 就当作冷却。`;
       return result(`空间「${space.name()}」共 ${list.length} 块白板（最近更新的在前）：\n${lines.join("\n")}${note}`);
@@ -182,16 +188,39 @@ ${STORY_RULES}
 - 后台会定期自动整理这块白板（调度板里的「整理方向」任务）；用户也可能在这里和你讨论整体方向、要你调整。`;
 
 /** 整理任务的说明。touched：用户亲手新建或改过的节点；story：故事现在的样子，undefined 表示还没写过 */
-function organizeInstructions(manual: boolean, touched: string[], history: string | undefined, story: string | undefined) {
+/** 这次整理的增量：哪些白板有新改动、哪些是新出现的、有几条新提问 */
+export interface OrganizeDelta {
+  changed: { id: string; name: string; changes: number }[];
+  added: { id: string; name: string }[];
+  unchanged: number;
+  asks: number;
+  /** 方向白板上已经有方向（不是第一次整理） */
+  hasTree: boolean;
+}
+
+function deltaText(d: OrganizeDelta) {
+  if (!d.hasTree) return "- 方向白板还是空的：这是第一次整理，需要读一遍所有白板。";
+  if (!d.changed.length && !d.added.length && !d.asks) return "- 上次整理之后没有新的改动，也没有新的提问：不要重新分析旧内容，只按「方向的历史」核对一下状态标签（时间过去了，该冷却的标冷却），然后收尾。";
+  const lines = [
+    ...d.added.map((b) => `  - 新白板 [${b.id}]「${b.name}」`),
+    ...d.changed.map((b) => `  - [${b.id}]「${b.name}」上次整理后 ${b.changes} 次改动`),
+  ];
+  return (
+    `- 这次的增量（程序算好的）：\n${lines.join("\n") || "  - 白板没有新改动"}\n  - 新提问 ${d.asks} 条（space_asks 不带 since 就只给这些）` +
+    `\n- 其余 ${d.unchanged} 块白板上次整理后没有变化：方向树和故事里已经写下的就是它们的结论，不要重新读、重新分析。只有新内容改变了对旧东西的理解（例如新白板其实是某个旧方向的延续）时，才按需回头读相关的旧白板。`
+  );
+}
+
+function organizeInstructions(manual: boolean, touched: string[], history: string | undefined, story: string | undefined, delta: OrganizeDelta) {
   const mine = touched.length
     ? `\n- 下面这些节点是用户亲手新建、改过或从白板加进来的，代表用户自己的判断：不要改它们的标题和正文，不要删除；可以把它挂到合适的方向下面、在下面补充分支、调整状态标签。\n${touched.map((t) => `  - ${t}`).join("\n")}`
     : "";
   return `${manual ? "用户要求现在整理一次方向。" : "这是定期的自动整理：用户最近在空间里的白板上有了新的改动。"}
 
-## 1. 看变化
+## 1. 看变化（只看新增的）
+${deltaText(delta)}
+- 对有改动的白板和新白板，用 space_board_read 读它的结构和这段时间的修改记录，看清想了什么、往哪里推进、放弃了什么。
 - 下面的「方向的历史」是程序统计的：每个方向的起点、状态变化和最近几周的投入量，以及之前几次整理的变化。状态标签要和投入的走势对得上。
-- 用 space_boards 看每块白板的活跃度、上次整理后的改动数，以及新出现的白板。
-- 对上次整理后有改动的白板和新白板，用 space_board_read 读它的结构和修改记录，看清这段时间想了什么、往哪里推进、放弃了什么。没有变化的白板不必再读。
 - 白板索引就是方向白板现在的样子。
 
 ## 2. 更新方向树
@@ -203,7 +232,7 @@ function organizeInstructions(manual: boolean, touched: string[], history: strin
 ## 3. 写故事
 ${story === undefined
     ? "- 这是第一次写故事：先用 space_asks（不带 since）读空间里全部的提问，从头补出这段时间的故事——分出几条线，每条线挑出关键时刻（整个历史里每条线 3~8 个），再写建议。内容多时按白板分批读。"
-    : "- 用 space_asks 读上次之后的新提问，结合上面读到的白板变化：更新线的标题和走向（有新的线就新建，线并了就把方向挪过去），给有动静的线追加 0~2 个关键时刻，整体替换建议。没有新提问也没有实质变化时可以不改。\n- 故事现在的样子：\n" + story}
+    : "- 已经写下的故事是固定的历史，不要重写。用 space_asks（不带 since）读上次之后的新提问，结合上面读到的白板变化：给有动静的线追加 0~2 个关键时刻，需要时更新线的走向（有新的线就新建，线并了就把方向挪过去），再根据新的情况更新建议。没有新提问也没有实质变化时，故事不用动。\n- 故事现在的样子：\n" + story}
 - 按上面「方向的故事」的规则写，用 story_update 一次写入；原话对不上会被拒绝，照提示改正后重试。
 
 ## 4. 收尾
@@ -326,7 +355,17 @@ export class OverviewScheduler {
       const story = this.boards.storyStore(id);
       const started = Date.now();
       const storyNow = story && story.story.coveredUntil !== undefined ? storyText(this.boards.storyContext(id)!) : undefined;
-      const task: Task = await ws.runTask(ORGANIZE_TASK, organizeInstructions(manual, touched, t && historyText(t), storyNow));
+      const prevSeen = s.seen ?? {};
+      const list = this.boards.spaceBoards(id);
+      const delta: OrganizeDelta = {
+        added: list.filter((b) => !(b.id in prevSeen) && b.nodeCount).map(({ id, name }) => ({ id, name })),
+        changed: list.filter((b) => b.id in prevSeen && seen[b.id] > prevSeen[b.id]).map(({ id, name }) => ({ id, name, changes: seen[id] - prevSeen[id] })),
+        unchanged: 0,
+        asks: story?.story.coveredUntil === undefined ? 0 : list.reduce((n, b) => n + this.boards.asks(b.id).filter((a) => a.at > story!.story.coveredUntil!).length, 0),
+        hasTree: ws.store.board.nodes.some(isDirection),
+      };
+      delta.unchanged = list.length - delta.added.length - delta.changed.length;
+      const task: Task = await ws.runTask(ORGANIZE_TASK, organizeInstructions(manual, touched, t && historyText(t), storyNow, delta));
       // 任务结束（含出错、被用户中止）才记下这次尝试；服务中途重启的不算，下次启动会接着整理
       const now = Date.now();
       // 记进整理日志：和整理前比，方向上有什么变化
